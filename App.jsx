@@ -91,6 +91,7 @@ const POLICY_LINES = [
   "Fees must be paid in full at the time of admission. No entry without payment.",
   "If partial payment is permitted by management, the agreed firm due date must be met. Missed due dates result in immediate suspension of classes until cleared.",
   "Fees are non-refundable and non-transferable.",
+  "For 3-month or other multi-month packages, no extension beyond one week past the package end date will be given.",
 ];
 
 const DEFAULT_PIN = "1234";
@@ -360,6 +361,42 @@ function ProofUpload({ proof, onChange }) {
   );
 }
 
+function QRUpload({ qr, onChange }) {
+  const inputRef = useRef(null);
+  const [busy, setBusy] = useState(false);
+
+  const handleFile = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    setBusy(true);
+    try {
+      const dataUrl = await resizeImageFile(file, 500, 0.85);
+      onChange(dataUrl);
+    } catch (err) {
+      // ignore
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div>
+      <button
+        type="button"
+        onClick={() => inputRef.current?.click()}
+        disabled={busy}
+        className="flex items-center gap-2 px-3 py-2.5 rounded-lg text-sm"
+        style={{ background: COLORS.bg, border: `1px solid ${COLORS.hairline}`, color: COLORS.ivory, fontFamily: "Inter" }}
+      >
+        {busy ? <Loader2 size={14} className="animate-spin" color={COLORS.amber} /> : <ImagePlus size={14} color={COLORS.amber} />}
+        {qr ? "Change QR code" : "Upload QR code"}
+      </button>
+      <input ref={inputRef} type="file" accept="image/*" className="hidden" onChange={handleFile} />
+    </div>
+  );
+}
+
 /* ---------------- PIN gate for admin area ---------------- */
 
 function AdminGate({ pin, unlocked, onUnlock, children }) {
@@ -416,7 +453,7 @@ function AdminGate({ pin, unlocked, onUnlock, children }) {
 
 /* ---------------- Registration ticket form (public) ---------------- */
 
-function RegistrationForm({ batches, onSubmit }) {
+function RegistrationForm({ batches, settings, onSubmit }) {
   const activeBatches = batches.filter((b) => b.active);
   const [form, setForm] = useState({
     name: "",
@@ -634,6 +671,17 @@ function RegistrationForm({ batches, onSubmit }) {
             <Field label="Date of admission" required>
               <input type="date" value={form.startDate} onChange={(e) => setForm((f) => ({ ...f, startDate: e.target.value }))} className="w-full rounded-lg px-3 py-2.5 text-sm outline-none" style={{ ...inputStyle, fontFamily: "JetBrains Mono", colorScheme: "dark" }} />
             </Field>
+
+            {settings?.paymentQR && (
+              <Field label="Scan to pay">
+                <div className="rounded-lg p-3 flex flex-col items-center" style={{ background: COLORS.bg, border: `1px solid ${COLORS.hairline}` }}>
+                  <img src={settings.paymentQR} alt="Payment QR code" className="w-48 h-48 object-contain rounded-lg" />
+                  <p className="text-xs mt-2 text-center" style={{ color: COLORS.ivoryDim, fontFamily: "Inter" }}>
+                    Scan with any UPI app to pay {money(fee.amount)}, then upload your screenshot below.
+                  </p>
+                </div>
+              </Field>
+            )}
 
             <Field label="Payment proof">
               <p className="text-xs mb-2" style={{ color: COLORS.ivoryDim, fontFamily: "Inter" }}>
@@ -1483,6 +1531,18 @@ function AdminArea({ students, updateStudent, removeStudent, addStudent, batches
           <input type="password" inputMode="numeric" value={pinDraft} onChange={(e) => setPinDraft(e.target.value)} placeholder="New PIN" className="w-full rounded-lg px-3 py-2.5 text-sm outline-none mb-2" style={{ ...inputStyle, fontFamily: "JetBrains Mono" }} />
           <button onClick={savePin} className="px-4 py-2 rounded-lg text-sm font-semibold" style={{ background: COLORS.amber, color: COLORS.bg, fontFamily: "Inter" }}>Update PIN</button>
           {pinSaved && <p className="text-xs mt-2" style={{ color: COLORS.sage, fontFamily: "Inter" }}>PIN updated.</p>}
+
+          <div className="mt-6 pt-5" style={{ borderTop: `1px solid ${COLORS.hairlineSoft}` }}>
+            <h3 className="text-sm font-semibold mb-1" style={{ color: COLORS.ivory, fontFamily: "Inter" }}>Payment QR Code</h3>
+            <p className="text-xs mb-3" style={{ color: COLORS.ivoryDim, fontFamily: "Inter" }}>
+              Upload your GPay / UPI QR code screenshot — this shows on the public admission form so students know where to pay before uploading their proof.
+            </p>
+            {settings.paymentQR && (
+              <img src={settings.paymentQR} alt="Payment QR" className="w-40 h-40 object-contain rounded-lg mb-2" style={{ background: COLORS.bg, border: `1px solid ${COLORS.hairline}` }} />
+            )}
+            <QRUpload qr={settings.paymentQR} onChange={(paymentQR) => setSettings({ ...settings, paymentQR })} />
+          </div>
+
           <BackupPanel
             students={students}
             batches={batches}
@@ -1557,7 +1617,7 @@ export default function App() {
       {loading ? (
         <div className="flex items-center justify-center py-24"><Loader2 className="animate-spin" color={COLORS.amber} /></div>
       ) : tab === "form" ? (
-        <RegistrationForm batches={batches} onSubmit={addStudent} />
+        <RegistrationForm batches={batches} settings={settings} onSubmit={addStudent} />
       ) : tab === "workshops" ? (
         <PublicWorkshops workshops={workshops} addParticipant={addWorkshopParticipant} />
       ) : (
