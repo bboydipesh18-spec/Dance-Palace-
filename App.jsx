@@ -317,7 +317,7 @@ function PassportPhoto({ photo, onChange, width = 88 }) {
           {photo ? "CHANGE" : "ADD PHOTO"}
         </div>
       </div>
-      <input ref={inputRef} type="file" accept="image/*" capture="user" className="hidden" onChange={handleFile} />
+      <input ref={inputRef} type="file" accept="image/*" className="hidden" onChange={handleFile} />
     </div>
   );
 }
@@ -906,7 +906,76 @@ function EditRow({ student, onSave, onClose }) {
   );
 }
 
-function StudentLedger({ students, updateStudent, removeStudent, batches, setBatches, batchError, studentError }) {
+function AddStudent({ batches, onAdd }) {
+  const [open, setOpen] = useState(false);
+  const activeBatches = batches.filter((b) => b.active);
+  const [draft, setDraft] = useState({
+    name: "",
+    phone: "",
+    age: "",
+    batchId: activeBatches[0]?.id || "",
+    startDate: todayStr(),
+    totalFeeDue: "",
+    amountPaid: "",
+  });
+
+  const batch = batches.find((b) => b.id === draft.batchId);
+
+  const add = () => {
+    if (!draft.name.trim() || !draft.phone.trim() || !draft.batchId) return;
+    const fee = draft.totalFeeDue !== "" ? Number(draft.totalFeeDue) : batch?.monthly || 0;
+    const paid = Number(draft.amountPaid) || 0;
+    const nextDueDate = addMonths(draft.startDate, 1);
+    onAdd({
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      name: draft.name.trim(),
+      age: draft.age,
+      phone: draft.phone.trim(),
+      emergency: "",
+      photo: null,
+      batchId: draft.batchId,
+      plan: "monthly",
+      trial: "new",
+      startDate: draft.startDate,
+      totalFeeDue: fee,
+      amountPaid: paid,
+      nextDueDate,
+      firmDueDate: nextDueDate,
+      createdAt: new Date().toISOString(),
+    });
+    setDraft({ name: "", phone: "", age: "", batchId: activeBatches[0]?.id || "", startDate: todayStr(), totalFeeDue: "", amountPaid: "" });
+    setOpen(false);
+  };
+
+  return (
+    <div className="rounded-xl mb-6" style={{ background: COLORS.surface, border: `1px solid ${COLORS.hairline}` }}>
+      <button onClick={() => setOpen(!open)} className="w-full flex items-center justify-between px-4 py-3" style={{ color: COLORS.ivory, fontFamily: "Inter", fontWeight: 600 }}>
+        <span className="text-sm flex items-center gap-1.5"><Plus size={14} color={COLORS.amber} /> Add Student Manually</span>
+        {open ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+      </button>
+      {open && (
+        <div className="px-4 pb-4 space-y-2" style={{ borderTop: `1px solid ${COLORS.hairlineSoft}` }}>
+          <div className="grid grid-cols-2 gap-2 pt-3">
+            <input placeholder="Name" value={draft.name} onChange={(e) => setDraft((d) => ({ ...d, name: e.target.value }))} className="rounded-lg px-3 py-2 text-sm outline-none" style={inputStyle} />
+            <input placeholder="Phone" value={draft.phone} onChange={(e) => setDraft((d) => ({ ...d, phone: e.target.value }))} inputMode="tel" className="rounded-lg px-3 py-2 text-sm outline-none" style={{ ...inputStyle, fontFamily: "JetBrains Mono" }} />
+            <input placeholder="Age (optional)" value={draft.age} onChange={(e) => setDraft((d) => ({ ...d, age: e.target.value }))} className="rounded-lg px-3 py-2 text-sm outline-none" style={inputStyle} />
+            <select value={draft.batchId} onChange={(e) => setDraft((d) => ({ ...d, batchId: e.target.value }))} className="rounded-lg px-3 py-2 text-sm outline-none" style={inputStyle}>
+              {activeBatches.map((b) => (<option key={b.id} value={b.id}>{b.time} · {b.name}</option>))}
+            </select>
+            <input type="date" value={draft.startDate} onChange={(e) => setDraft((d) => ({ ...d, startDate: e.target.value }))} className="rounded-lg px-3 py-2 text-sm outline-none" style={{ ...inputStyle, fontFamily: "JetBrains Mono", colorScheme: "dark" }} />
+            <input placeholder={`Total fee ₹ (default ${money(batch?.monthly || 0)})`} type="number" value={draft.totalFeeDue} onChange={(e) => setDraft((d) => ({ ...d, totalFeeDue: e.target.value }))} className="rounded-lg px-3 py-2 text-sm outline-none" style={{ ...inputStyle, fontFamily: "JetBrains Mono" }} />
+            <input placeholder="Amount already paid ₹" type="number" value={draft.amountPaid} onChange={(e) => setDraft((d) => ({ ...d, amountPaid: e.target.value }))} className="rounded-lg px-3 py-2 text-sm outline-none col-span-2" style={{ ...inputStyle, fontFamily: "JetBrains Mono" }} />
+          </div>
+          <button onClick={add} className="mt-2 px-4 py-2 rounded-lg text-sm font-semibold" style={{ background: COLORS.amber, color: COLORS.bg, fontFamily: "Inter" }}>
+            Add student
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function StudentLedger({ students, updateStudent, removeStudent, addStudent, batches, setBatches, batchError, studentError }) {
   const [query, setQuery] = useState("");
   const [batchFilter, setBatchFilter] = useState("all");
   const [statusFilter, setStatusFilter] = useState("all");
@@ -935,6 +1004,7 @@ function StudentLedger({ students, updateStudent, removeStudent, batches, setBat
   return (
     <div>
       <ManageBatches batches={batches} setBatches={setBatches} saveError={batchError} />
+      <AddStudent batches={batches} onAdd={addStudent} />
       <DueSoonPanel students={students} batchLookup={batchLookup} />
 
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-6">
@@ -1004,7 +1074,20 @@ function StudentLedger({ students, updateStudent, removeStudent, batches, setBat
                       <td className="px-4 py-3"><StatusChip status={s.status} /></td>
                       <td className="px-4 py-3" style={{ color: s.status === "Overdue" ? COLORS.pink : COLORS.ivoryDim, fontFamily: "JetBrains Mono" }}>{fmtDate(s.nextDueDate)}</td>
                       <td className="px-4 py-3">
-                        <RemindButton name={s.name} phone={s.phone} amountDue={Number(s.totalFeeDue) - Number(s.amountPaid)} dueDate={s.nextDueDate} context={b?.name || "class"} />
+                        <div className="flex items-center gap-2">
+                          <RemindButton name={s.name} phone={s.phone} amountDue={Number(s.totalFeeDue) - Number(s.amountPaid)} dueDate={s.nextDueDate} context={b?.name || "class"} />
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              if (window.confirm(`Remove ${s.name} from the ledger? This cannot be undone.`)) removeStudent(s.id);
+                            }}
+                            title="Remove student"
+                            className="p-1.5 rounded-lg"
+                            style={{ background: COLORS.hairlineSoft, color: COLORS.pink }}
+                          >
+                            <Trash2 size={12} />
+                          </button>
+                        </div>
                       </td>
                     </tr>
                     {isOpen && <EditRow student={s} onClose={() => setOpenRow(null)} onSave={(patch) => { updateStudent(s.id, patch); setOpenRow(null); }} />}
@@ -1260,7 +1343,7 @@ function BackupPanel({ students, batches, workshops, settings, setStudents, setB
   );
 }
 
-function AdminArea({ students, updateStudent, removeStudent, batches, setBatches, workshops, setWorkshops, settings, setSettings, onLock, setStudents, studentError, batchError }) {
+function AdminArea({ students, updateStudent, removeStudent, addStudent, batches, setBatches, workshops, setWorkshops, settings, setSettings, onLock, setStudents, studentError, batchError }) {
   const [section, setSection] = useState("students");
   const [pinDraft, setPinDraft] = useState("");
   const [pinSaved, setPinSaved] = useState(false);
@@ -1286,7 +1369,7 @@ function AdminArea({ students, updateStudent, removeStudent, batches, setBatches
         </button>
       </div>
 
-      {section === "students" && <StudentLedger students={students} updateStudent={updateStudent} removeStudent={removeStudent} batches={batches} setBatches={setBatches} batchError={batchError} studentError={studentError} />}
+      {section === "students" && <StudentLedger students={students} updateStudent={updateStudent} removeStudent={removeStudent} addStudent={addStudent} batches={batches} setBatches={setBatches} batchError={batchError} studentError={studentError} />}
       {section === "workshops" && <AdminWorkshops workshops={workshops} setWorkshops={setWorkshops} />}
       {section === "settings" && (
         <div className="max-w-sm rounded-xl p-5" style={{ background: COLORS.surface, border: `1px solid ${COLORS.hairline}` }}>
@@ -1378,6 +1461,7 @@ export default function App() {
             students={students}
             updateStudent={updateStudent}
             removeStudent={removeStudent}
+            addStudent={addStudent}
             setStudents={setStudents}
             batches={batches}
             setBatches={setBatches}
