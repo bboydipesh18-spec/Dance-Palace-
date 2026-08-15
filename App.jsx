@@ -91,7 +91,6 @@ const POLICY_LINES = [
   "Fees must be paid in full at the time of admission. No entry without payment.",
   "If partial payment is permitted by management, the agreed firm due date must be met. Missed due dates result in immediate suspension of classes until cleared.",
   "Fees are non-refundable and non-transferable.",
-  "Dance Fitness is a technical dance fitness session, NOT a Zumba class.",
 ];
 
 const DEFAULT_PIN = "1234";
@@ -322,6 +321,45 @@ function PassportPhoto({ photo, onChange, width = 88 }) {
   );
 }
 
+function ProofUpload({ proof, onChange }) {
+  const inputRef = useRef(null);
+  const [busy, setBusy] = useState(false);
+
+  const handleFile = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    setBusy(true);
+    try {
+      const dataUrl = await resizeImageFile(file, 700, 0.82);
+      onChange(dataUrl);
+    } catch (err) {
+      // ignore
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div>
+      {proof && (
+        <img src={proof} alt="Payment proof" className="w-full max-w-xs rounded-lg mb-2" style={{ border: `1px solid ${COLORS.hairline}` }} />
+      )}
+      <button
+        type="button"
+        onClick={() => inputRef.current?.click()}
+        disabled={busy}
+        className="flex items-center gap-2 px-3 py-2.5 rounded-lg text-sm"
+        style={{ background: COLORS.bg, border: `1px solid ${COLORS.hairline}`, color: COLORS.ivory, fontFamily: "Inter" }}
+      >
+        {busy ? <Loader2 size={14} className="animate-spin" color={COLORS.amber} /> : <ImagePlus size={14} color={COLORS.amber} />}
+        {proof ? "Change screenshot" : "Upload payment screenshot"}
+      </button>
+      <input ref={inputRef} type="file" accept="image/*" className="hidden" onChange={handleFile} />
+    </div>
+  );
+}
+
 /* ---------------- PIN gate for admin area ---------------- */
 
 function AdminGate({ pin, unlocked, onUnlock, children }) {
@@ -380,7 +418,24 @@ function AdminGate({ pin, unlocked, onUnlock, children }) {
 
 function RegistrationForm({ batches, onSubmit }) {
   const activeBatches = batches.filter((b) => b.active);
-  const [form, setForm] = useState({ name: "", age: "", phone: "", emergency: "", photo: null, batchId: activeBatches[0]?.id || "", plan: "monthly", trial: "new", startDate: todayStr(), agree: false });
+  const [form, setForm] = useState({
+    name: "",
+    age: "",
+    gender: "",
+    phone: "",
+    email: "",
+    address: "",
+    occupation: "",
+    emergency: "",
+    description: "",
+    photo: null,
+    paymentProof: null,
+    batchId: activeBatches[0]?.id || "",
+    plan: "monthly",
+    trial: "new",
+    startDate: todayStr(),
+    agree: false,
+  });
   const [submitted, setSubmitted] = useState(false);
   const [attempted, setAttempted] = useState(false);
 
@@ -394,7 +449,7 @@ function RegistrationForm({ batches, onSubmit }) {
     return { amount: batch.monthly, label: "Monthly tuition", cycleMonths: 1 };
   }, [form.trial, form.plan, batch]);
 
-  const valid = form.name.trim() && form.phone.trim().length >= 10 && form.startDate && form.agree && batch;
+  const valid = form.name.trim() && form.phone.trim().length >= 10 && form.gender && form.address.trim() && form.startDate && form.agree && batch;
 
   const handleSubmit = () => {
     setAttempted(true);
@@ -404,12 +459,19 @@ function RegistrationForm({ batches, onSubmit }) {
       id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
       name: form.name.trim(),
       age: form.age,
+      gender: form.gender,
       phone: form.phone.trim(),
+      email: form.email.trim(),
+      address: form.address.trim(),
+      occupation: form.occupation.trim(),
       emergency: form.emergency.trim(),
+      description: form.description.trim(),
       photo: form.photo,
+      paymentProof: form.paymentProof,
       batchId: form.batchId,
       plan: batch.hasPackage ? form.plan : "monthly",
       trial: form.trial,
+      admissionDate: form.startDate,
       startDate: form.startDate,
       totalFeeDue: fee.amount,
       amountPaid: 0,
@@ -442,7 +504,10 @@ function RegistrationForm({ batches, onSubmit }) {
         </p>
         <button
           onClick={() => {
-            setForm({ name: "", age: "", phone: "", emergency: "", photo: null, batchId: activeBatches[0]?.id || "", plan: "monthly", trial: "new", startDate: todayStr(), agree: false });
+            setForm({
+              name: "", age: "", gender: "", phone: "", email: "", address: "", occupation: "", emergency: "", description: "",
+              photo: null, paymentProof: null, batchId: activeBatches[0]?.id || "", plan: "monthly", trial: "new", startDate: todayStr(), agree: false,
+            });
             setSubmitted(false);
             setAttempted(false);
           }}
@@ -471,14 +536,30 @@ function RegistrationForm({ batches, onSubmit }) {
             <div className="flex gap-4">
               <PassportPhoto photo={form.photo} onChange={(photo) => setForm((f) => ({ ...f, photo }))} width={84} />
               <div className="flex-1 grid grid-cols-2 gap-4">
-                <Field label="Student name" required>
-                  <input value={form.name} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} placeholder="Full name" className="w-full rounded-lg px-3 py-2.5 text-sm outline-none" style={inputStyle} />
+                <Field label="Full name" required>
+                  <input value={form.name} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} placeholder="Name, Surname, Father's/Husband's Name" className="w-full rounded-lg px-3 py-2.5 text-sm outline-none" style={inputStyle} />
                 </Field>
                 <Field label="Age">
                   <input value={form.age} onChange={(e) => setForm((f) => ({ ...f, age: e.target.value }))} placeholder="Age" inputMode="numeric" className="w-full rounded-lg px-3 py-2.5 text-sm outline-none" style={inputStyle} />
                 </Field>
               </div>
             </div>
+
+            <Field label="Gender" required>
+              <div className="grid grid-cols-3 gap-2">
+                {["Female", "Male", "Other"].map((g) => (
+                  <button
+                    type="button"
+                    key={g}
+                    onClick={() => setForm((f) => ({ ...f, gender: g }))}
+                    className="rounded-lg px-3 py-2.5 text-sm"
+                    style={{ background: form.gender === g ? COLORS.amberDim : COLORS.bg, border: `1px solid ${form.gender === g ? COLORS.amber : COLORS.hairline}`, color: COLORS.ivory, fontFamily: "Inter" }}
+                  >
+                    {g}
+                  </button>
+                ))}
+              </div>
+            </Field>
 
             <div className="grid grid-cols-2 gap-4">
               <Field label="Phone number" required>
@@ -488,6 +569,23 @@ function RegistrationForm({ batches, onSubmit }) {
                 <input value={form.emergency} onChange={(e) => setForm((f) => ({ ...f, emergency: e.target.value }))} placeholder="10-digit mobile" inputMode="tel" className="w-full rounded-lg px-3 py-2.5 text-sm outline-none" style={{ ...inputStyle, fontFamily: "JetBrains Mono" }} />
               </Field>
             </div>
+
+            <div className="grid grid-cols-2 gap-4">
+              <Field label="Email address">
+                <input value={form.email} onChange={(e) => setForm((f) => ({ ...f, email: e.target.value }))} placeholder="name@email.com" type="email" className="w-full rounded-lg px-3 py-2.5 text-sm outline-none" style={inputStyle} />
+              </Field>
+              <Field label="Occupation">
+                <input value={form.occupation} onChange={(e) => setForm((f) => ({ ...f, occupation: e.target.value }))} placeholder="Student / Job / Business" className="w-full rounded-lg px-3 py-2.5 text-sm outline-none" style={inputStyle} />
+              </Field>
+            </div>
+
+            <Field label="Full address" required>
+              <textarea value={form.address} onChange={(e) => setForm((f) => ({ ...f, address: e.target.value }))} placeholder="House / street / area / city / pincode" rows={2} className="w-full rounded-lg px-3 py-2.5 text-sm outline-none resize-none" style={inputStyle} />
+            </Field>
+
+            <Field label="Description">
+              <textarea value={form.description} onChange={(e) => setForm((f) => ({ ...f, description: e.target.value }))} placeholder="Anything the studio should know (health notes, prior dance experience, etc.)" rows={2} className="w-full rounded-lg px-3 py-2.5 text-sm outline-none resize-none" style={inputStyle} />
+            </Field>
 
             <Field label="Batch" required>
               <div className="grid grid-cols-1 gap-2">
@@ -533,8 +631,15 @@ function RegistrationForm({ batches, onSubmit }) {
               </div>
             </Field>
 
-            <Field label="Training start date" required>
+            <Field label="Date of admission" required>
               <input type="date" value={form.startDate} onChange={(e) => setForm((f) => ({ ...f, startDate: e.target.value }))} className="w-full rounded-lg px-3 py-2.5 text-sm outline-none" style={{ ...inputStyle, fontFamily: "JetBrains Mono", colorScheme: "dark" }} />
+            </Field>
+
+            <Field label="Payment proof">
+              <p className="text-xs mb-2" style={{ color: COLORS.ivoryDim, fontFamily: "Inter" }}>
+                Once payment is done, upload a screenshot of the transaction — make sure the date is visible in it.
+              </p>
+              <ProofUpload proof={form.paymentProof} onChange={(paymentProof) => setForm((f) => ({ ...f, paymentProof }))} />
             </Field>
 
             <div className="rounded-lg p-4 space-y-2" style={{ background: COLORS.bg, border: `1px solid ${COLORS.hairline}` }}>
