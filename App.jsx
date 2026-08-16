@@ -453,7 +453,7 @@ function AdminGate({ pin, unlocked, onUnlock, children }) {
 
 /* ---------------- Registration ticket form (public) ---------------- */
 
-function RegistrationForm({ batches, settings, onSubmit }) {
+function RegistrationForm({ batches, settings, students, onSubmit }) {
   const activeBatches = batches.filter((b) => b.active);
   const [form, setForm] = useState({
     name: "",
@@ -486,7 +486,26 @@ function RegistrationForm({ batches, settings, onSubmit }) {
     return { amount: batch.monthly, label: "Monthly tuition", cycleMonths: 1 };
   }, [form.trial, form.plan, batch]);
 
-  const valid = form.name.trim() && form.phone.trim().length >= 10 && form.gender && form.address.trim() && form.startDate && form.agree && batch;
+  const cleanPhone = form.phone.trim();
+  const trialOverrides = settings?.trialOverrides || {};
+  const hasUsedTrial = useMemo(() => {
+    if (!cleanPhone) return false;
+    if (trialOverrides[cleanPhone]) return false;
+    return (students || []).some((s) => s.phone === cleanPhone && s.trial === "day1");
+  }, [cleanPhone, students, trialOverrides]);
+
+  const valid =
+    form.name.trim() &&
+    form.gender &&
+    cleanPhone.length >= 10 &&
+    form.age.toString().trim() &&
+    form.email.trim() &&
+    form.address.trim() &&
+    form.startDate &&
+    form.paymentProof &&
+    form.agree &&
+    batch &&
+    !(form.trial === "day1" && hasUsedTrial);
 
   const handleSubmit = () => {
     setAttempted(true);
@@ -497,7 +516,7 @@ function RegistrationForm({ batches, settings, onSubmit }) {
       name: form.name.trim(),
       age: form.age,
       gender: form.gender,
-      phone: form.phone.trim(),
+      phone: cleanPhone,
       email: form.email.trim(),
       address: form.address.trim(),
       occupation: form.occupation.trim(),
@@ -510,10 +529,12 @@ function RegistrationForm({ batches, settings, onSubmit }) {
       trial: form.trial,
       admissionDate: form.startDate,
       startDate: form.startDate,
+      formFilledOn: todayStr(),
       totalFeeDue: fee.amount,
       amountPaid: 0,
       nextDueDate,
       firmDueDate: nextDueDate,
+      scheduledDueDate: nextDueDate,
       createdAt: new Date().toISOString(),
     });
     setSubmitted(true);
@@ -576,7 +597,7 @@ function RegistrationForm({ batches, settings, onSubmit }) {
                 <Field label="Full name" required>
                   <input value={form.name} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} placeholder="Name, Surname, Father's/Husband's Name" className="w-full rounded-lg px-3 py-2.5 text-sm outline-none" style={inputStyle} />
                 </Field>
-                <Field label="Age">
+                <Field label="Age" required>
                   <input value={form.age} onChange={(e) => setForm((f) => ({ ...f, age: e.target.value }))} placeholder="Age" inputMode="numeric" className="w-full rounded-lg px-3 py-2.5 text-sm outline-none" style={inputStyle} />
                 </Field>
               </div>
@@ -608,7 +629,7 @@ function RegistrationForm({ batches, settings, onSubmit }) {
             </div>
 
             <div className="grid grid-cols-2 gap-4">
-              <Field label="Email address">
+              <Field label="Email address" required>
                 <input value={form.email} onChange={(e) => setForm((f) => ({ ...f, email: e.target.value }))} placeholder="name@email.com" type="email" className="w-full rounded-lg px-3 py-2.5 text-sm outline-none" style={inputStyle} />
               </Field>
               <Field label="Occupation">
@@ -659,18 +680,45 @@ function RegistrationForm({ batches, settings, onSubmit }) {
 
             <Field label="Trial status" required>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                {TRIAL_OPTIONS.map((t) => (
-                  <button type="button" key={t.id} onClick={() => setForm((f) => ({ ...f, trial: t.id }))} className="text-left rounded-lg px-3 py-2.5" style={{ background: form.trial === t.id ? COLORS.amberDim : COLORS.bg, border: `1px solid ${form.trial === t.id ? COLORS.amber : COLORS.hairline}` }}>
-                    <p className="text-sm" style={{ color: COLORS.ivory, fontFamily: "Inter", fontWeight: 600 }}>{t.label}</p>
-                    <p className="text-xs mt-0.5" style={{ color: COLORS.ivoryDim, fontFamily: "Inter" }}>{t.sub}</p>
-                  </button>
-                ))}
+                {TRIAL_OPTIONS.map((t) => {
+                  const blocked = t.id === "day1" && hasUsedTrial;
+                  return (
+                    <button
+                      type="button"
+                      key={t.id}
+                      disabled={blocked}
+                      onClick={() => !blocked && setForm((f) => ({ ...f, trial: t.id }))}
+                      className="text-left rounded-lg px-3 py-2.5"
+                      style={{
+                        background: form.trial === t.id ? COLORS.amberDim : COLORS.bg,
+                        border: `1px solid ${form.trial === t.id ? COLORS.amber : COLORS.hairline}`,
+                        opacity: blocked ? 0.45 : 1,
+                        cursor: blocked ? "not-allowed" : "pointer",
+                      }}
+                    >
+                      <p className="text-sm" style={{ color: COLORS.ivory, fontFamily: "Inter", fontWeight: 600 }}>{t.label}</p>
+                      <p className="text-xs mt-0.5" style={{ color: COLORS.ivoryDim, fontFamily: "Inter" }}>{t.sub}</p>
+                    </button>
+                  );
+                })}
               </div>
+              {form.trial === "day1" && hasUsedTrial && (
+                <p className="text-xs mt-1.5" style={{ color: COLORS.pink, fontFamily: "Inter" }}>
+                  This phone number has already used its free trial. Contact the studio if you need approval for another.
+                </p>
+              )}
             </Field>
 
-            <Field label="Date of admission" required>
-              <input type="date" value={form.startDate} onChange={(e) => setForm((f) => ({ ...f, startDate: e.target.value }))} className="w-full rounded-lg px-3 py-2.5 text-sm outline-none" style={{ ...inputStyle, fontFamily: "JetBrains Mono", colorScheme: "dark" }} />
-            </Field>
+            <div className="grid grid-cols-2 gap-4">
+              <Field label="Joining date" required>
+                <input type="date" value={form.startDate} onChange={(e) => setForm((f) => ({ ...f, startDate: e.target.value }))} className="w-full rounded-lg px-3 py-2.5 text-sm outline-none" style={{ ...inputStyle, fontFamily: "JetBrains Mono", colorScheme: "dark" }} />
+              </Field>
+              <Field label="Form filled on">
+                <div className="w-full rounded-lg px-3 py-2.5 text-sm" style={{ ...inputStyle, fontFamily: "JetBrains Mono", opacity: 0.7 }}>
+                  {fmtDate(todayStr())}
+                </div>
+              </Field>
+            </div>
 
             {settings?.paymentQR && (
               <Field label="Scan to pay">
@@ -1023,10 +1071,33 @@ function StatusChip({ status }) {
   );
 }
 
-function EditRow({ student, onSave, onClose }) {
+function EditRow({ student, batch, settings, setSettings, onSave, onClose }) {
   const [amountPaid, setAmountPaid] = useState(student.amountPaid);
   const [firmDueDate, setFirmDueDate] = useState(student.firmDueDate || student.nextDueDate || "");
   const [photo, setPhoto] = useState(student.photo || null);
+  const [showConfirmMsg, setShowConfirmMsg] = useState(false);
+  const [message, setMessage] = useState("");
+
+  const trialOverrides = settings?.trialOverrides || {};
+  const overrideActive = !!trialOverrides[student.phone];
+
+  const toggleTrialOverride = () => {
+    if (!settings || !setSettings) return;
+    const next = { ...trialOverrides };
+    if (overrideActive) delete next[student.phone];
+    else next[student.phone] = true;
+    setSettings({ ...settings, trialOverrides: next });
+  };
+
+  const buildConfirmMessage = () => {
+    const planLabel = batch?.hasPackage && student.plan === "package" ? `${batch.packageMonths}-month package` : "monthly plan";
+    return `Hi ${student.name}, this is Dance Palace. We've received and confirmed your payment of ${money(student.totalFeeDue)} for the ${batch?.name || "class"} (${planLabel}). Welcome aboard — see you in class!`;
+  };
+
+  const openConfirmMessage = () => {
+    setMessage(buildConfirmMessage());
+    setShowConfirmMsg(true);
+  };
 
   return (
     <tr style={{ background: COLORS.surfaceAlt }}>
@@ -1047,13 +1118,59 @@ function EditRow({ student, onSave, onClose }) {
           <button onClick={() => onSave({ amountPaid: Number(amountPaid) || 0, firmDueDate, nextDueDate: firmDueDate, photo })} className="px-4 py-2 rounded-lg text-sm font-semibold" style={{ background: COLORS.amber, color: COLORS.bg, fontFamily: "Inter" }}>
             Save
           </button>
-          <button onClick={() => onSave({ amountPaid: student.totalFeeDue, firmDueDate: student.firmDueDate, nextDueDate: student.nextDueDate, photo })} className="px-4 py-2 rounded-lg text-sm font-semibold flex items-center gap-1.5" style={{ background: COLORS.sageDim, color: COLORS.sage, fontFamily: "Inter" }}>
-            <Check size={14} /> Mark fully cleared
+          <button
+            onClick={() => {
+              onSave({ amountPaid: student.totalFeeDue, firmDueDate: student.firmDueDate, nextDueDate: student.nextDueDate, photo });
+              openConfirmMessage();
+            }}
+            className="px-4 py-2 rounded-lg text-sm font-semibold flex items-center gap-1.5"
+            style={{ background: COLORS.sageDim, color: COLORS.sage, fontFamily: "Inter" }}
+          >
+            <Check size={14} /> Approve payment
+          </button>
+          {student.paymentProof && (
+            <a href={student.paymentProof} target="_blank" rel="noopener noreferrer" className="px-3 py-2 rounded-lg text-xs" style={{ background: COLORS.hairlineSoft, color: COLORS.ivoryDim, fontFamily: "Inter" }}>
+              View payment screenshot
+            </a>
+          )}
+          <button
+            onClick={toggleTrialOverride}
+            className="px-3 py-2 rounded-lg text-xs font-semibold"
+            style={{ background: overrideActive ? COLORS.sageDim : COLORS.hairlineSoft, color: overrideActive ? COLORS.sage : COLORS.ivoryDim, fontFamily: "Inter" }}
+          >
+            {overrideActive ? "2nd free trial approved" : "Approve 2nd free trial"}
           </button>
           <button onClick={onClose} className="px-3 py-2 rounded-lg text-sm ml-auto" style={{ color: COLORS.ivoryDim, fontFamily: "Inter" }}>
             <X size={16} />
           </button>
         </div>
+
+        {showConfirmMsg && (
+          <div className="mt-4 rounded-lg p-3" style={{ background: COLORS.bg, border: `1px solid ${COLORS.hairline}` }}>
+            <p className="text-xs mb-1.5" style={{ color: COLORS.ivoryDim, fontFamily: "Inter" }}>Payment confirmation message — edit if needed, then send</p>
+            <textarea
+              value={message}
+              onChange={(e) => setMessage(e.target.value)}
+              rows={4}
+              className="w-full rounded-lg px-3 py-2 text-sm outline-none resize-none"
+              style={inputStyle}
+            />
+            <div className="flex gap-2 mt-2">
+              <a
+                href={whatsappLink(student.phone, message)}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="px-4 py-2 rounded-lg text-sm font-semibold flex items-center gap-1.5"
+                style={{ background: COLORS.amber, color: COLORS.bg, fontFamily: "Inter" }}
+              >
+                <MessageCircle size={14} /> Send via WhatsApp
+              </a>
+              <button onClick={() => setShowConfirmMsg(false)} className="px-3 py-2 rounded-lg text-sm" style={{ color: COLORS.ivoryDim, fontFamily: "Inter" }}>
+                Close
+              </button>
+            </div>
+          </div>
+        )}
       </td>
     </tr>
   );
@@ -1128,7 +1245,7 @@ function AddStudent({ batches, onAdd }) {
   );
 }
 
-function StudentLedger({ students, updateStudent, removeStudent, addStudent, batches, setBatches, batchError, studentError }) {
+function StudentLedger({ students, updateStudent, removeStudent, addStudent, batches, setBatches, batchError, studentError, settings, setSettings }) {
   const [query, setQuery] = useState("");
   const [batchFilter, setBatchFilter] = useState("all");
   const [statusFilter, setStatusFilter] = useState("all");
@@ -1243,7 +1360,16 @@ function StudentLedger({ students, updateStudent, removeStudent, addStudent, bat
                         </div>
                       </td>
                     </tr>
-                    {isOpen && <EditRow student={s} onClose={() => setOpenRow(null)} onSave={(patch) => { updateStudent(s.id, patch); setOpenRow(null); }} />}
+                    {isOpen && (
+                      <EditRow
+                        student={s}
+                        batch={b}
+                        settings={settings}
+                        setSettings={setSettings}
+                        onClose={() => setOpenRow(null)}
+                        onSave={(patch) => { updateStudent(s.id, patch); setOpenRow(null); }}
+                      />
+                    )}
                   </React.Fragment>
                 );
               })}
@@ -1522,7 +1648,20 @@ function AdminArea({ students, updateStudent, removeStudent, addStudent, batches
         </button>
       </div>
 
-      {section === "students" && <StudentLedger students={students} updateStudent={updateStudent} removeStudent={removeStudent} addStudent={addStudent} batches={batches} setBatches={setBatches} batchError={batchError} studentError={studentError} />}
+      {section === "students" && (
+        <StudentLedger
+          students={students}
+          updateStudent={updateStudent}
+          removeStudent={removeStudent}
+          addStudent={addStudent}
+          batches={batches}
+          setBatches={setBatches}
+          batchError={batchError}
+          studentError={studentError}
+          settings={settings}
+          setSettings={setSettings}
+        />
+      )}
       {section === "workshops" && <AdminWorkshops workshops={workshops} setWorkshops={setWorkshops} />}
       {section === "settings" && (
         <div className="max-w-sm rounded-xl p-5" style={{ background: COLORS.surface, border: `1px solid ${COLORS.hairline}` }}>
@@ -1617,7 +1756,7 @@ export default function App() {
       {loading ? (
         <div className="flex items-center justify-center py-24"><Loader2 className="animate-spin" color={COLORS.amber} /></div>
       ) : tab === "form" ? (
-        <RegistrationForm batches={batches} settings={settings} onSubmit={addStudent} />
+        <RegistrationForm batches={batches} settings={settings} students={students} onSubmit={addStudent} />
       ) : tab === "workshops" ? (
         <PublicWorkshops workshops={workshops} addParticipant={addWorkshopParticipant} />
       ) : (
@@ -1645,7 +1784,7 @@ export default function App() {
       )}
 
       <div className="text-center pb-8 pt-4">
-        <p className="text-xs" style={{ color: COLORS.hairlineSoft, fontFamily: "Inter" }}>Posters are public. Student and payment data is private behind the Admin PIN.</p>
+        <p className="text-xs" style={{ color: COLORS.hairlineSoft, fontFamily: "Inter" }}>Dance Palace, Vadodara</p>
       </div>
     </div>
   );
