@@ -1680,6 +1680,76 @@ function AdminWorkshops({ workshops, addWorkshop, updateWorkshopItem, removeWork
 
 /* ---------------- Admin area (PIN-gated) ---------------- */
 
+function RecoverOldData({ students, addStudent }) {
+  const [checking, setChecking] = useState(false);
+  const [found, setFound] = useState(null); // null = not checked, [] = checked & empty, [...] = found records
+  const [recovering, setRecovering] = useState(false);
+  const [done, setDone] = useState(false);
+  const [error, setError] = useState(null);
+
+  const checkOldData = async () => {
+    setChecking(true);
+    setError(null);
+    try {
+      const res = await storage.get("dp-students");
+      const old = res ? JSON.parse(res.value) : [];
+      setFound(Array.isArray(old) ? old : []);
+    } catch (e) {
+      setError("Could not check — try again in a moment.");
+    } finally {
+      setChecking(false);
+    }
+  };
+
+  const recover = async () => {
+    if (!found || found.length === 0) return;
+    setRecovering(true);
+    setError(null);
+    try {
+      const existingIds = new Set(students.map((s) => s.id));
+      for (const old of found) {
+        if (!existingIds.has(old.id)) {
+          await addStudent(old);
+        }
+      }
+      setDone(true);
+    } catch (e) {
+      setError("Some records may not have transferred — check your Students list.");
+    } finally {
+      setRecovering(false);
+    }
+  };
+
+  return (
+    <div className="mt-6 pt-5" style={{ borderTop: `1px solid ${COLORS.hairlineSoft}` }}>
+      <h3 className="text-sm font-semibold mb-1" style={{ color: COLORS.ivory, fontFamily: "Inter" }}>Recover Older Records</h3>
+      <p className="text-xs mb-3" style={{ color: COLORS.ivoryDim, fontFamily: "Inter" }}>
+        If students from before a recent update aren't showing in your list, they may still be saved under the old storage format. Check here to bring them back.
+      </p>
+      {found === null && (
+        <button onClick={checkOldData} disabled={checking} className="px-4 py-2 rounded-lg text-sm font-semibold" style={{ background: COLORS.amber, color: COLORS.bg, fontFamily: "Inter" }}>
+          {checking ? "Checking…" : "Check for older records"}
+        </button>
+      )}
+      {found !== null && found.length === 0 && !done && (
+        <p className="text-xs" style={{ color: COLORS.ivoryDim, fontFamily: "Inter" }}>No older records found — nothing to recover.</p>
+      )}
+      {found !== null && found.length > 0 && !done && (
+        <div>
+          <p className="text-xs mb-2" style={{ color: COLORS.amber, fontFamily: "Inter" }}>
+            Found {found.length} older record{found.length > 1 ? "s" : ""}. Recovering will add any that aren't already in your current list.
+          </p>
+          <button onClick={recover} disabled={recovering} className="px-4 py-2 rounded-lg text-sm font-semibold flex items-center gap-1.5" style={{ background: COLORS.sageDim, color: COLORS.sage, fontFamily: "Inter" }}>
+            {recovering ? "Recovering…" : `Recover ${found.length} record${found.length > 1 ? "s" : ""}`}
+          </button>
+        </div>
+      )}
+      {done && <p className="text-xs" style={{ color: COLORS.sage, fontFamily: "Inter" }}>Done — check your Students list.</p>}
+      {error && <p className="text-xs mt-2" style={{ color: COLORS.pink, fontFamily: "Inter" }}>{error}</p>}
+    </div>
+  );
+}
+
 function BackupPanel({ students, batches, workshops, settings, replaceStudents, setBatches, replaceWorkshops, setSettings }) {
   const fileRef = useRef(null);
   const [restored, setRestored] = useState(false);
@@ -1818,6 +1888,8 @@ function AdminArea({ students, updateStudent, removeStudent, addStudent, replace
             )}
             <QRUpload qr={settings.paymentQR} onChange={(paymentQR) => setSettings({ ...settings, paymentQR })} />
           </div>
+
+          <RecoverOldData students={students} addStudent={addStudent} />
 
           <BackupPanel
             students={students}
