@@ -27,7 +27,7 @@ import {
   MessageCircle,
   BellRing,
 } from "lucide-react";
-import { storage } from "./storage";
+import { storage, docStore } from "./storage";
 
 /* ---------------------------------------------------------------
    DANCE PALACE — Vadodara
@@ -245,6 +245,103 @@ function useCollection(key, seed) {
   );
 
   return { items, setItems: persist, loading, error };
+}
+
+// Like useCollection, but each record is its own Firestore document
+// instead of the whole list being crammed into one document. Required
+// for students/workshops since records include base64 photos, and
+// Firestore hard-caps a single document at 1MB — one shared document
+// for every student silently stops saving once combined photo data
+// crosses that limit.
+function useDocCollection(collectionName) {
+  const [items, setItemsState] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
+
+  useEffect(() => {
+    (async () => {
+      try {
+        const all = await docStore.getAll(collectionName);
+        all.sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0));
+        setItemsState(all);
+      } catch (e) {
+        setItemsState([]);
+      } finally {
+        setLoading(false);
+      }
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [collectionName]);
+
+  const addItem = useCallback(
+    async (item) => {
+      setItemsState((prev) => [item, ...prev]);
+      try {
+        await docStore.setOne(collectionName, item.id, item);
+        setError(null);
+      } catch (e) {
+        const msg = e && e.message ? e.message : "Unknown error";
+        setError(`Save failed: ${msg}. This record may be too large (try a smaller photo) or check your connection.`);
+        setItemsState((prev) => prev.filter((i) => i.id !== item.id));
+      }
+    },
+    [collectionName]
+  );
+
+  const updateItem = useCallback(
+    async (id, patch) => {
+      let updated = null;
+      setItemsState((prev) =>
+        prev.map((i) => {
+          if (i.id === id) {
+            updated = { ...i, ...patch };
+            return updated;
+          }
+          return i;
+        })
+      );
+      if (!updated) return;
+      try {
+        await docStore.setOne(collectionName, id, updated);
+        setError(null);
+      } catch (e) {
+        const msg = e && e.message ? e.message : "Unknown error";
+        setError(`Save failed: ${msg}. This record may be too large (try a smaller photo) or check your connection.`);
+      }
+    },
+    [collectionName]
+  );
+
+  const removeItem = useCallback(
+    async (id) => {
+      const prevItems = items;
+      setItemsState((prev) => prev.filter((i) => i.id !== id));
+      try {
+        await docStore.deleteOne(collectionName, id);
+        setError(null);
+      } catch (e) {
+        setError("Could not delete — check your connection and try again.");
+        setItemsState(prevItems);
+      }
+    },
+    [collectionName, items]
+  );
+
+  // Bulk replace (used by "Restore from full backup")
+  const replaceAll = useCallback(
+    async (newItems) => {
+      setItemsState(newItems);
+      try {
+        await docStore.replaceAll(collectionName, newItems);
+        setError(null);
+      } catch (e) {
+        setError("Restore failed — check your connection and try again.");
+      }
+    },
+    [collectionName]
+  );
+
+  return { items, addItem, updateItem, removeItem, replaceAll, loading, error };
 }
 
 /* ---------------- shared bits ---------------- */
@@ -1525,16 +1622,16 @@ function AdminWorkshopCard({ workshop, onUpdate, onDelete }) {
   );
 }
 
-function AdminWorkshops({ workshops, setWorkshops }) {
+function AdminWorkshops({ workshops, addWorkshop, updateWorkshopItem, removeWorkshopItem }) {
   const [draft, setDraft] = useState({ title: "", date: "", time: "", fee: "", description: "" });
 
   const createWorkshop = () => {
     if (!draft.title.trim()) return;
-    setWorkshops([{ id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, title: draft.title.trim(), date: draft.date, time: draft.time.trim(), fee: Number(draft.fee) || 0, description: draft.description.trim(), poster: null, participants: [], createdAt: new Date().toISOString() }, ...workshops]);
+    addWorkshop({ id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, title: draft.title.trim(), date: draft.date, time: draft.time.trim(), fee: Number(draft.fee) || 0, description: draft.description.trim(), poster: null, participants: [], createdAt: new Date().toISOString() });
     setDraft({ title: "", date: "", time: "", fee: "", description: "" });
   };
-  const updateWorkshop = (id, patch) => setWorkshops(workshops.map((w) => (w.id === id ? { ...w, ...patch } : w)));
-  const deleteWorkshop = (id) => { if (window.confirm("Delete this workshop/event and its registrations?")) setWorkshops(workshops.filter((w) => w.id !== id)); };
+  const updateWorkshop = (id, patch) => updateWorkshopItem(id, patch);
+  const deleteWorkshop = (id) => { if (window.confirm("Delete this workshop/event and its registrations?")) removeWorkshopItem(id); };
 
   return (
     <div>
@@ -1583,7 +1680,7 @@ function AdminWorkshops({ workshops, setWorkshops }) {
 
 /* ---------------- Admin area (PIN-gated) ---------------- */
 
-function BackupPanel({ students, batches, workshops, settings, setStudents, setBatches, setWorkshops, setSettings }) {
+function BackupPanel({ students, batches, workshops, settings, replaceStudents, setBatches, replaceWorkshops, setSettings }) {
   const fileRef = useRef(null);
   const [restored, setRestored] = useState(false);
   const [importError, setImportError] = useState(null);
@@ -1622,9 +1719,9 @@ function BackupPanel({ students, batches, workshops, settings, setStudents, setB
       try {
         const data = JSON.parse(reader.result);
         if (!window.confirm("This will replace all current students, batches, and workshops with the backup file. Continue?")) return;
-        if (Array.isArray(data.students)) setStudents(data.students);
+        if (Array.isArray(data.students)) replaceStudents(data.students);
         if (Array.isArray(data.batches)) setBatches(data.batches);
-        if (Array.isArray(data.workshops)) setWorkshops(data.workshops);
+        if (Array.isArray(data.workshops)) replaceWorkshops(data.workshops);
         if (data.settings) setSettings(data.settings);
         setRestored(true);
         setTimeout(() => setRestored(false), 2500);
@@ -1660,7 +1757,7 @@ function BackupPanel({ students, batches, workshops, settings, setStudents, setB
   );
 }
 
-function AdminArea({ students, updateStudent, removeStudent, addStudent, batches, setBatches, workshops, setWorkshops, settings, setSettings, onLock, setStudents, studentError, batchError }) {
+function AdminArea({ students, updateStudent, removeStudent, addStudent, replaceStudents, batches, setBatches, workshops, addWorkshop, updateWorkshopItem, removeWorkshopItem, replaceWorkshops, settings, setSettings, onLock, studentError, batchError }) {
   const [section, setSection] = useState("students");
   const [pinDraft, setPinDraft] = useState("");
   const [pinSaved, setPinSaved] = useState(false);
@@ -1700,7 +1797,9 @@ function AdminArea({ students, updateStudent, removeStudent, addStudent, batches
           setSettings={setSettings}
         />
       )}
-      {section === "workshops" && <AdminWorkshops workshops={workshops} setWorkshops={setWorkshops} />}
+      {section === "workshops" && (
+        <AdminWorkshops workshops={workshops} addWorkshop={addWorkshop} updateWorkshopItem={updateWorkshopItem} removeWorkshopItem={removeWorkshopItem} />
+      )}
       {section === "settings" && (
         <div className="max-w-sm rounded-xl p-5" style={{ background: COLORS.surface, border: `1px solid ${COLORS.hairline}` }}>
           <h3 className="text-sm font-semibold mb-1" style={{ color: COLORS.ivory, fontFamily: "Inter" }}>Change Admin PIN</h3>
@@ -1725,9 +1824,9 @@ function AdminArea({ students, updateStudent, removeStudent, addStudent, batches
             batches={batches}
             workshops={workshops}
             settings={settings}
-            setStudents={setStudents}
+            replaceStudents={replaceStudents}
             setBatches={setBatches}
-            setWorkshops={setWorkshops}
+            replaceWorkshops={replaceWorkshops}
             setSettings={setSettings}
           />
         </div>
@@ -1757,17 +1856,16 @@ export default function App() {
     }
   };
 
-  const { items: students, setItems: setStudents, loading: loadingStudents, error: studentError } = useCollection("dp-students", []);
+  const { items: students, addItem: addStudent, updateItem: updateStudent, removeItem: removeStudent, replaceAll: replaceStudents, loading: loadingStudents, error: studentError } = useDocCollection("dp-students-items");
   const { items: batches, setItems: setBatches, loading: loadingBatches, error: batchError } = useCollection("dp-batches", DEFAULT_BATCHES);
-  const { items: workshops, setItems: setWorkshops, loading: loadingWorkshops, error: workshopError } = useCollection("dp-workshops", []);
+  const { items: workshops, addItem: addWorkshop, updateItem: updateWorkshopItem, removeItem: removeWorkshopItem, replaceAll: replaceWorkshops, loading: loadingWorkshops, error: workshopError } = useDocCollection("dp-workshops-items");
   const { items: settings, setItems: setSettings, loading: loadingSettings, error: settingsError } = useCollection("dp-settings", { pin: DEFAULT_PIN });
 
-  const addStudent = (student) => setStudents([student, ...students]);
-  const updateStudent = (id, patch) => setStudents(students.map((s) => (s.id === id ? { ...s, ...patch } : s)));
-  const removeStudent = (id) => setStudents(students.filter((s) => s.id !== id));
-
-  const addWorkshopParticipant = (workshopId, participant) =>
-    setWorkshops(workshops.map((w) => (w.id === workshopId ? { ...w, participants: [...(w.participants || []), participant] } : w)));
+  const addWorkshopParticipant = (workshopId, participant) => {
+    const w = workshops.find((x) => x.id === workshopId);
+    if (!w) return;
+    updateWorkshopItem(workshopId, { participants: [...(w.participants || []), participant] });
+  };
 
   const loading = loadingStudents || loadingBatches || loadingWorkshops || loadingSettings;
   const error = studentError || batchError || workshopError || settingsError;
@@ -1804,11 +1902,14 @@ export default function App() {
             updateStudent={updateStudent}
             removeStudent={removeStudent}
             addStudent={addStudent}
-            setStudents={setStudents}
+            replaceStudents={replaceStudents}
             batches={batches}
             setBatches={setBatches}
             workshops={workshops}
-            setWorkshops={setWorkshops}
+            addWorkshop={addWorkshop}
+            updateWorkshopItem={updateWorkshopItem}
+            removeWorkshopItem={removeWorkshopItem}
+            replaceWorkshops={replaceWorkshops}
             settings={settings}
             setSettings={setSettings}
             studentError={studentError}
