@@ -466,6 +466,7 @@ function RegistrationForm({ batches, settings, students, onSubmit }) {
     emergency: "",
     description: "",
     photo: null,
+    paymentMethod: "online",
     paymentProof: null,
     batchId: activeBatches[0]?.id || "",
     plan: "monthly",
@@ -502,7 +503,8 @@ function RegistrationForm({ batches, settings, students, onSubmit }) {
     form.email.trim() &&
     form.address.trim() &&
     form.startDate &&
-    form.paymentProof &&
+    form.paymentMethod &&
+    (form.paymentMethod === "cash" || form.paymentProof) &&
     form.agree &&
     batch &&
     !(form.trial === "day1" && hasUsedTrial);
@@ -523,6 +525,7 @@ function RegistrationForm({ batches, settings, students, onSubmit }) {
       emergency: form.emergency.trim(),
       description: form.description.trim(),
       photo: form.photo,
+      paymentMethod: form.paymentMethod,
       paymentProof: form.paymentProof,
       batchId: form.batchId,
       plan: batch.hasPackage ? form.plan : "monthly",
@@ -564,7 +567,7 @@ function RegistrationForm({ batches, settings, students, onSubmit }) {
           onClick={() => {
             setForm({
               name: "", age: "", gender: "", phone: "", email: "", address: "", occupation: "", emergency: "", description: "",
-              photo: null, paymentProof: null, batchId: activeBatches[0]?.id || "", plan: "monthly", trial: "new", startDate: todayStr(), agree: false,
+              photo: null, paymentMethod: "online", paymentProof: null, batchId: activeBatches[0]?.id || "", plan: "monthly", trial: "new", startDate: todayStr(), agree: false,
             });
             setSubmitted(false);
             setAttempted(false);
@@ -720,23 +723,54 @@ function RegistrationForm({ batches, settings, students, onSubmit }) {
               </Field>
             </div>
 
-            {settings?.paymentQR && (
-              <Field label="Scan to pay">
-                <div className="rounded-lg p-3 flex flex-col items-center" style={{ background: COLORS.bg, border: `1px solid ${COLORS.hairline}` }}>
-                  <img src={settings.paymentQR} alt="Payment QR code" className="w-48 h-48 object-contain rounded-lg" />
-                  <p className="text-xs mt-2 text-center" style={{ color: COLORS.ivoryDim, fontFamily: "Inter" }}>
-                    Scan with any UPI app to pay {money(fee.amount)}, then upload your screenshot below.
-                  </p>
-                </div>
-              </Field>
-            )}
-
-            <Field label="Payment proof">
-              <p className="text-xs mb-2" style={{ color: COLORS.ivoryDim, fontFamily: "Inter" }}>
-                Once payment is done, upload a screenshot of the transaction — make sure the date is visible in it.
-              </p>
-              <ProofUpload proof={form.paymentProof} onChange={(paymentProof) => setForm((f) => ({ ...f, paymentProof }))} />
+            <Field label="Payment method" required>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setForm((f) => ({ ...f, paymentMethod: "online" }))}
+                  className="rounded-lg px-3 py-2.5 text-sm"
+                  style={{ background: form.paymentMethod === "online" ? COLORS.amberDim : COLORS.bg, border: `1px solid ${form.paymentMethod === "online" ? COLORS.amber : COLORS.hairline}`, color: COLORS.ivory, fontFamily: "Inter" }}
+                >
+                  Paid Online (UPI/GPay)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setForm((f) => ({ ...f, paymentMethod: "cash" }))}
+                  className="rounded-lg px-3 py-2.5 text-sm"
+                  style={{ background: form.paymentMethod === "cash" ? COLORS.amberDim : COLORS.bg, border: `1px solid ${form.paymentMethod === "cash" ? COLORS.amber : COLORS.hairline}`, color: COLORS.ivory, fontFamily: "Inter" }}
+                >
+                  Paid in Cash
+                </button>
+              </div>
             </Field>
+
+            {form.paymentMethod === "online" ? (
+              <>
+                {settings?.paymentQR && (
+                  <Field label="Scan to pay">
+                    <div className="rounded-lg p-3 flex flex-col items-center" style={{ background: COLORS.bg, border: `1px solid ${COLORS.hairline}` }}>
+                      <img src={settings.paymentQR} alt="Payment QR code" className="w-48 h-48 object-contain rounded-lg" />
+                      <p className="text-xs mt-2 text-center" style={{ color: COLORS.ivoryDim, fontFamily: "Inter" }}>
+                        Scan with any UPI app to pay {money(fee.amount)}, then upload your screenshot below.
+                      </p>
+                    </div>
+                  </Field>
+                )}
+
+                <Field label="Payment proof" required>
+                  <p className="text-xs mb-2" style={{ color: COLORS.ivoryDim, fontFamily: "Inter" }}>
+                    Once payment is done, upload a screenshot of the transaction — make sure the date is visible in it.
+                  </p>
+                  <ProofUpload proof={form.paymentProof} onChange={(paymentProof) => setForm((f) => ({ ...f, paymentProof }))} />
+                </Field>
+              </>
+            ) : (
+              <div className="rounded-lg p-3" style={{ background: COLORS.bg, border: `1px solid ${COLORS.hairline}` }}>
+                <p className="text-xs" style={{ color: COLORS.ivoryDim, fontFamily: "Inter" }}>
+                  No screenshot needed for cash payments. Please hand the cash directly to the studio — your admission will show as pending until the studio confirms it was received.
+                </p>
+              </div>
+            )}
 
             <div className="rounded-lg p-4 space-y-2" style={{ background: COLORS.bg, border: `1px solid ${COLORS.hairline}` }}>
               {POLICY_LINES.map((line, i) => (
@@ -1128,11 +1162,15 @@ function EditRow({ student, batch, settings, setSettings, onSave, onClose }) {
           >
             <Check size={14} /> Approve payment
           </button>
-          {student.paymentProof && (
+          {student.paymentProof ? (
             <a href={student.paymentProof} target="_blank" rel="noopener noreferrer" className="px-3 py-2 rounded-lg text-xs" style={{ background: COLORS.hairlineSoft, color: COLORS.ivoryDim, fontFamily: "Inter" }}>
               View payment screenshot
             </a>
-          )}
+          ) : student.paymentMethod === "cash" ? (
+            <span className="px-3 py-2 rounded-lg text-xs font-semibold" style={{ background: COLORS.amberDim, color: COLORS.amber, fontFamily: "Inter" }}>
+              Cash payment — no screenshot
+            </span>
+          ) : null}
           <button
             onClick={toggleTrialOverride}
             className="px-3 py-2 rounded-lg text-xs font-semibold"
