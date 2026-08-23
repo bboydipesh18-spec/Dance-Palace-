@@ -75,11 +75,21 @@ const COLORS = {
 };
 
 const DEFAULT_BATCHES = [
-  { id: "morning-fitness", time: "8:00 – 9:00 AM", period: "Morning", name: "Dance Fitness", tag: "", monthly: 1300, hasPackage: false, packageMonths: 0, packagePrice: 0, active: true },
-  { id: "evening-bollywood", time: "6:00 – 7:00 PM", period: "Evening", name: "Bollywood Choreography", tag: "Adults Only", monthly: 1200, hasPackage: true, packageMonths: 3, packagePrice: 3000, active: true },
-  { id: "evening-kids", time: "7:00 – 8:00 PM", period: "Evening", name: "Kids Dance", tag: "", monthly: 1000, hasPackage: false, packageMonths: 0, packagePrice: 0, active: true },
-  { id: "evening-fitness", time: "8:00 – 9:00 PM", period: "Evening", name: "Dance Fitness", tag: "", monthly: 1300, hasPackage: false, packageMonths: 0, packagePrice: 0, active: true },
+  { id: "morning-fitness", time: "8:00 – 9:00 AM", period: "Morning", name: "Dance Fitness", tag: "", monthly: 1300, packages: [], active: true },
+  { id: "evening-bollywood", time: "6:00 – 7:00 PM", period: "Evening", name: "Bollywood Choreography", tag: "Adults Only", monthly: 1200, packages: [{ id: "pkg-3mo", months: 3, price: 3000 }], active: true },
+  { id: "evening-kids", time: "7:00 – 8:00 PM", period: "Evening", name: "Kids Dance", tag: "", monthly: 1000, packages: [], active: true },
+  { id: "evening-fitness", time: "8:00 – 9:00 PM", period: "Evening", name: "Dance Fitness", tag: "", monthly: 1300, packages: [], active: true },
 ];
+
+// Supports both the new `packages: [{months, price}]` array and the
+// older single-package fields (hasPackage/packageMonths/packagePrice)
+// so existing saved batches keep working without a manual migration.
+function getPackages(batch) {
+  if (!batch) return [];
+  if (Array.isArray(batch.packages)) return batch.packages;
+  if (batch.hasPackage) return [{ id: "legacy", months: batch.packageMonths, price: batch.packagePrice }];
+  return [];
+}
 
 const TRIAL_OPTIONS = [
   { id: "new", label: "New Admission", sub: "Full fee due today" },
@@ -576,13 +586,22 @@ function RegistrationForm({ batches, settings, students, onSubmit }) {
 
   const batch = batches.find((b) => b.id === form.batchId);
 
+  const packages = getPackages(batch);
+
+  const selectedPackage = form.plan !== "monthly" ? packages.find((p) => p.id === form.plan) : null;
+  const selectedPackageUsed = selectedPackage ? (students || []).filter((s) => s.batchId === batch?.id && s.plan === selectedPackage.id).length : 0;
+  const selectedPackageSoldOut = selectedPackage?.limit ? selectedPackageUsed >= selectedPackage.limit : false;
+
   const fee = useMemo(() => {
     if (!batch) return { amount: 0, label: "—", cycleMonths: 0 };
     if (form.trial === "day1") return { amount: 0, label: "Free trial", cycleMonths: 0 };
     if (form.trial === "day2") return { amount: 200, label: "Second trial day", cycleMonths: 0 };
-    if (batch.hasPackage && form.plan === "package") return { amount: batch.packagePrice, label: `${batch.packageMonths}-month package`, cycleMonths: batch.packageMonths };
+    if (form.plan !== "monthly") {
+      const pkg = packages.find((p) => p.id === form.plan);
+      if (pkg) return { amount: pkg.price, label: pkg.name ? `${pkg.name} (${pkg.months}-month)` : `${pkg.months}-month package`, cycleMonths: pkg.months };
+    }
     return { amount: batch.monthly, label: "Monthly tuition", cycleMonths: 1 };
-  }, [form.trial, form.plan, batch]);
+  }, [form.trial, form.plan, batch, packages]);
 
   const cleanPhone = form.phone.trim();
   const trialOverrides = settings?.trialOverrides || {};
@@ -601,6 +620,7 @@ function RegistrationForm({ batches, settings, students, onSubmit }) {
     form.address.trim() &&
     form.startDate &&
     form.paymentMethod &&
+    !selectedPackageSoldOut &&
     (form.paymentMethod === "cash" || form.paymentProof) &&
     form.agree &&
     batch &&
@@ -625,7 +645,7 @@ function RegistrationForm({ batches, settings, students, onSubmit }) {
       paymentMethod: form.paymentMethod,
       paymentProof: form.paymentProof,
       batchId: form.batchId,
-      plan: batch.hasPackage ? form.plan : "monthly",
+      plan: form.plan,
       trial: form.trial,
       admissionDate: form.startDate,
       startDate: form.startDate,
@@ -764,15 +784,42 @@ function RegistrationForm({ batches, settings, students, onSubmit }) {
               </div>
             </Field>
 
-            {batch?.hasPackage && (
+            {packages.length > 0 && (
               <Field label="Plan">
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <button type="button" onClick={() => setForm((f) => ({ ...f, plan: "monthly" }))} className="rounded-lg px-3 py-2.5 text-sm" style={{ background: form.plan === "monthly" ? COLORS.amberDim : COLORS.bg, border: `1px solid ${form.plan === "monthly" ? COLORS.amber : COLORS.hairline}`, color: COLORS.ivory, fontFamily: "Inter" }}>
                     Monthly — {money(batch.monthly)}
                   </button>
-                  <button type="button" onClick={() => setForm((f) => ({ ...f, plan: "package" }))} className="rounded-lg px-3 py-2.5 text-sm" style={{ background: form.plan === "package" ? COLORS.amberDim : COLORS.bg, border: `1px solid ${form.plan === "package" ? COLORS.amber : COLORS.hairline}`, color: COLORS.ivory, fontFamily: "Inter" }}>
-                    {batch.packageMonths}-Month Package — {money(batch.packagePrice)}
-                  </button>
+                  {packages.map((pkg) => {
+                    const used = (students || []).filter((s) => s.batchId === batch.id && s.plan === pkg.id).length;
+                    const remaining = pkg.limit ? pkg.limit - used : null;
+                    const soldOut = pkg.limit ? remaining <= 0 : false;
+                    const label = pkg.name ? `${pkg.name} · ${pkg.months}mo` : `${pkg.months}-Month Package`;
+                    return (
+                      <button
+                        key={pkg.id}
+                        type="button"
+                        disabled={soldOut}
+                        onClick={() => !soldOut && setForm((f) => ({ ...f, plan: pkg.id }))}
+                        className="rounded-lg px-3 py-2.5 text-sm text-left"
+                        style={{
+                          background: soldOut ? COLORS.hairlineSoft : form.plan === pkg.id ? COLORS.amberDim : COLORS.bg,
+                          border: `1px solid ${soldOut ? COLORS.hairline : form.plan === pkg.id ? COLORS.amber : COLORS.hairline}`,
+                          color: soldOut ? COLORS.ivoryDim : COLORS.ivory,
+                          fontFamily: "Inter",
+                          opacity: soldOut ? 0.6 : 1,
+                          cursor: soldOut ? "not-allowed" : "pointer",
+                        }}
+                      >
+                        {label} — {money(pkg.price)}
+                        {soldOut ? (
+                          <span className="block text-xs mt-0.5" style={{ color: COLORS.pink }}>Sold out</span>
+                        ) : pkg.limit ? (
+                          <span className="block text-xs mt-0.5" style={{ color: COLORS.ivoryDim }}>{remaining} slot{remaining !== 1 ? "s" : ""} left</span>
+                        ) : null}
+                      </button>
+                    );
+                  })}
                 </div>
                 <p className="text-xs mt-1.5" style={{ color: COLORS.ivoryDim, fontFamily: "Inter" }}>Package pricing applies only to this batch. All other batches are strictly monthly.</p>
               </Field>
@@ -906,14 +953,56 @@ function RegistrationForm({ batches, settings, students, onSubmit }) {
 
 /* ---------------- Public Workshops & Events (the "advertisement") ---------------- */
 
-function PublicWorkshopCard({ workshop, onRegister }) {
+function PublicWorkshopCard({ workshop, settings, onRegister }) {
   const [open, setOpen] = useState(false);
-  const [form, setForm] = useState({ name: "", phone: "", photo: null });
+  const [form, setForm] = useState({
+    name: "",
+    gender: "",
+    age: "",
+    phone: "",
+    email: "",
+    address: "",
+    occupation: "",
+    emergency: "",
+    description: "",
+    photo: null,
+    paymentMethod: "online",
+    paymentProof: null,
+    agree: false,
+  });
   const [done, setDone] = useState(false);
+  const [attempted, setAttempted] = useState(false);
+
+  const valid =
+    form.name.trim() &&
+    form.gender &&
+    form.phone.trim().length >= 10 &&
+    form.age.toString().trim() &&
+    form.email.trim() &&
+    form.address.trim() &&
+    form.agree &&
+    (form.paymentMethod === "cash" || form.paymentProof);
 
   const submit = () => {
-    if (!form.name.trim() || form.phone.trim().length < 10) return;
-    onRegister({ id: `${Date.now()}-${Math.random().toString(36).slice(2, 5)}`, name: form.name.trim(), phone: form.phone.trim(), photo: form.photo, paid: false });
+    setAttempted(true);
+    if (!valid) return;
+    onRegister({
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+      name: form.name.trim(),
+      gender: form.gender,
+      age: form.age,
+      phone: form.phone.trim(),
+      email: form.email.trim(),
+      address: form.address.trim(),
+      occupation: form.occupation.trim(),
+      emergency: form.emergency.trim(),
+      description: form.description.trim(),
+      photo: form.photo,
+      paymentMethod: form.paymentMethod,
+      paymentProof: form.paymentProof,
+      registeredOn: todayStr(),
+      paid: false,
+    });
     setDone(true);
   };
 
@@ -941,14 +1030,81 @@ function PublicWorkshopCard({ workshop, onRegister }) {
             <Check size={14} /> You're registered — the studio will confirm your spot.
           </p>
         ) : open ? (
-          <div className="mt-4 space-y-2" style={{ borderTop: `1px solid ${COLORS.hairlineSoft}`, paddingTop: 12 }}>
+          <div className="mt-4 space-y-3" style={{ borderTop: `1px solid ${COLORS.hairlineSoft}`, paddingTop: 12 }}>
             <div className="flex items-end gap-2">
-              <PassportPhoto photo={form.photo} onChange={(photo) => setForm((f) => ({ ...f, photo }))} width={48} />
+              <PassportPhoto photo={form.photo} onChange={(photo) => setForm((f) => ({ ...f, photo }))} width={56} />
               <div className="flex-1 space-y-2">
-                <input placeholder="Your name" value={form.name} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} className="w-full rounded-lg px-3 py-2 text-sm outline-none" style={inputStyle} />
-                <input placeholder="Phone number" value={form.phone} onChange={(e) => setForm((f) => ({ ...f, phone: e.target.value }))} inputMode="tel" className="w-full rounded-lg px-3 py-2 text-sm outline-none" style={{ ...inputStyle, fontFamily: "JetBrains Mono" }} />
+                <input placeholder="Full name" value={form.name} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} className="w-full rounded-lg px-3 py-2 text-sm outline-none" style={inputStyle} />
+                <input placeholder="Age" value={form.age} onChange={(e) => setForm((f) => ({ ...f, age: e.target.value }))} inputMode="numeric" className="w-full rounded-lg px-3 py-2 text-sm outline-none" style={inputStyle} />
               </div>
             </div>
+
+            <div className="grid grid-cols-3 gap-2">
+              {["Female", "Male", "Other"].map((g) => (
+                <button
+                  type="button"
+                  key={g}
+                  onClick={() => setForm((f) => ({ ...f, gender: g }))}
+                  className="rounded-lg px-2 py-2 text-xs"
+                  style={{ background: form.gender === g ? COLORS.amberDim : COLORS.bg, border: `1px solid ${form.gender === g ? COLORS.amber : COLORS.hairline}`, color: COLORS.ivory, fontFamily: "Inter" }}
+                >
+                  {g}
+                </button>
+              ))}
+            </div>
+
+            <input placeholder="Phone number" value={form.phone} onChange={(e) => setForm((f) => ({ ...f, phone: e.target.value }))} inputMode="tel" className="w-full rounded-lg px-3 py-2 text-sm outline-none" style={{ ...inputStyle, fontFamily: "JetBrains Mono" }} />
+            <input placeholder="Email address" value={form.email} onChange={(e) => setForm((f) => ({ ...f, email: e.target.value }))} type="email" className="w-full rounded-lg px-3 py-2 text-sm outline-none" style={inputStyle} />
+            <textarea placeholder="Full address" value={form.address} onChange={(e) => setForm((f) => ({ ...f, address: e.target.value }))} rows={2} className="w-full rounded-lg px-3 py-2 text-sm outline-none resize-none" style={inputStyle} />
+            <input placeholder="Occupation (optional)" value={form.occupation} onChange={(e) => setForm((f) => ({ ...f, occupation: e.target.value }))} className="w-full rounded-lg px-3 py-2 text-sm outline-none" style={inputStyle} />
+            <input placeholder="Emergency contact (optional)" value={form.emergency} onChange={(e) => setForm((f) => ({ ...f, emergency: e.target.value }))} inputMode="tel" className="w-full rounded-lg px-3 py-2 text-sm outline-none" style={{ ...inputStyle, fontFamily: "JetBrains Mono" }} />
+            <textarea placeholder="Description / notes (optional)" value={form.description} onChange={(e) => setForm((f) => ({ ...f, description: e.target.value }))} rows={2} className="w-full rounded-lg px-3 py-2 text-sm outline-none resize-none" style={inputStyle} />
+
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setForm((f) => ({ ...f, paymentMethod: "online" }))}
+                className="rounded-lg px-2 py-2 text-xs"
+                style={{ background: form.paymentMethod === "online" ? COLORS.amberDim : COLORS.bg, border: `1px solid ${form.paymentMethod === "online" ? COLORS.amber : COLORS.hairline}`, color: COLORS.ivory, fontFamily: "Inter" }}
+              >
+                Paid Online
+              </button>
+              <button
+                type="button"
+                onClick={() => setForm((f) => ({ ...f, paymentMethod: "cash" }))}
+                className="rounded-lg px-2 py-2 text-xs"
+                style={{ background: form.paymentMethod === "cash" ? COLORS.amberDim : COLORS.bg, border: `1px solid ${form.paymentMethod === "cash" ? COLORS.amber : COLORS.hairline}`, color: COLORS.ivory, fontFamily: "Inter" }}
+              >
+                Paid in Cash
+              </button>
+            </div>
+
+            {form.paymentMethod === "online" ? (
+              <>
+                {settings?.paymentQR && (
+                  <div className="rounded-lg p-3 flex flex-col items-center" style={{ background: COLORS.bg, border: `1px solid ${COLORS.hairline}` }}>
+                    <img src={settings.paymentQR} alt="Payment QR code" className="w-36 h-36 object-contain rounded-lg" />
+                    <p className="text-xs mt-2 text-center" style={{ color: COLORS.ivoryDim, fontFamily: "Inter" }}>
+                      Scan to pay {money(workshop.fee)}, then upload your screenshot below.
+                    </p>
+                  </div>
+                )}
+                <ProofUpload proof={form.paymentProof} onChange={(paymentProof) => setForm((f) => ({ ...f, paymentProof }))} />
+              </>
+            ) : (
+              <p className="text-xs" style={{ color: COLORS.ivoryDim, fontFamily: "Inter" }}>
+                No screenshot needed — hand the cash to the studio directly.
+              </p>
+            )}
+
+            <label className="flex items-start gap-2 cursor-pointer">
+              <input type="checkbox" checked={form.agree} onChange={(e) => setForm((f) => ({ ...f, agree: e.target.checked }))} className="mt-0.5" style={{ accentColor: COLORS.amber }} />
+              <span className="text-xs" style={{ color: COLORS.ivory, fontFamily: "Inter" }}>I agree to the studio's admission and payment policies.</span>
+            </label>
+            {attempted && !valid && (
+              <p className="text-xs" style={{ color: COLORS.pink, fontFamily: "Inter" }}>Please fill all required fields before submitting.</p>
+            )}
+
             <button onClick={submit} className="w-full py-2.5 rounded-lg text-sm font-bold" style={{ background: COLORS.amber, color: COLORS.bg, fontFamily: "Inter" }}>
               Confirm Registration
             </button>
@@ -963,20 +1119,74 @@ function PublicWorkshopCard({ workshop, onRegister }) {
   );
 }
 
-function PublicWorkshops({ workshops, addParticipant }) {
+function PublicWorkshops({ workshops, settings, addParticipant }) {
   if (workshops.length === 0) {
     return <div className="max-w-md mx-auto mt-10 text-center" style={{ color: COLORS.ivoryDim, fontFamily: "Inter" }}>No workshops or events posted right now — check back soon.</div>;
   }
   return (
     <div className="max-w-4xl mx-auto mt-6 px-4 pb-16 grid grid-cols-1 md:grid-cols-2 gap-4">
       {workshops.map((w) => (
-        <PublicWorkshopCard key={w.id} workshop={w} onRegister={(p) => addParticipant(w.id, p)} />
+        <PublicWorkshopCard key={w.id} workshop={w} settings={settings} onRegister={(p) => addParticipant(w.id, p)} />
       ))}
     </div>
   );
 }
 
 /* ---------------- Batch management (admin) ---------------- */
+
+function PackageEditor({ packages, setPackages }) {
+  const [name, setName] = useState("");
+  const [months, setMonths] = useState("");
+  const [price, setPrice] = useState("");
+  const [limit, setLimit] = useState("");
+
+  const addTier = () => {
+    if (!months || !price) return;
+    setPackages([
+      ...packages,
+      {
+        id: `pkg-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+        name: name.trim(),
+        months: Number(months),
+        price: Number(price),
+        limit: limit ? Number(limit) : null,
+      },
+    ]);
+    setName("");
+    setMonths("");
+    setPrice("");
+    setLimit("");
+  };
+  const removeTier = (id) => setPackages(packages.filter((p) => p.id !== id));
+
+  return (
+    <div className="col-span-2">
+      <p className="text-xs tracking-widest uppercase mb-1.5" style={{ color: COLORS.ivoryDim, fontFamily: "Inter" }}>Package tiers (optional — add as many as you like, even duplicate durations with different offers)</p>
+      {packages.length > 0 && (
+        <div className="space-y-1.5 mb-2">
+          {packages.map((p) => (
+            <div key={p.id} className="flex items-center justify-between rounded-lg px-3 py-1.5" style={{ background: COLORS.surfaceAlt, border: `1px solid ${COLORS.hairline}` }}>
+              <span className="text-sm" style={{ color: COLORS.ivory, fontFamily: "JetBrains Mono" }}>
+                {p.name ? `${p.name} · ` : ""}{p.months}-month — {money(p.price)}{p.limit ? ` · limit ${p.limit}` : ""}
+              </span>
+              <button onClick={() => removeTier(p.id)} style={{ color: COLORS.pink }}><X size={14} /></button>
+            </div>
+          ))}
+        </div>
+      )}
+      <div className="grid grid-cols-2 gap-2">
+        <input placeholder="Plan name (optional) e.g. Festive Offer" value={name} onChange={(e) => setName(e.target.value)} className="rounded-lg px-3 py-2 text-sm outline-none col-span-2" style={inputStyle} />
+        <input placeholder="Months e.g. 3" type="number" value={months} onChange={(e) => setMonths(e.target.value)} className="rounded-lg px-3 py-2 text-sm outline-none" style={{ ...inputStyle, fontFamily: "JetBrains Mono" }} />
+        <input placeholder="Price ₹" type="number" value={price} onChange={(e) => setPrice(e.target.value)} className="rounded-lg px-3 py-2 text-sm outline-none" style={{ ...inputStyle, fontFamily: "JetBrains Mono" }} />
+        <input placeholder="Limit (optional) e.g. 10" type="number" value={limit} onChange={(e) => setLimit(e.target.value)} className="rounded-lg px-3 py-2 text-sm outline-none" style={{ ...inputStyle, fontFamily: "JetBrains Mono" }} />
+        <button type="button" onClick={addTier} className="flex items-center justify-center gap-1 rounded-lg px-3 py-2 text-sm font-semibold" style={{ background: COLORS.amberDim, color: COLORS.ivory, fontFamily: "Inter" }}>
+          <Plus size={14} /> Add tier
+        </button>
+      </div>
+      <p className="text-xs mt-1.5" style={{ color: COLORS.ivoryDim, fontFamily: "Inter" }}>Leave limit blank for unlimited. Once a limited plan fills up, it shows as "Sold out" on the form.</p>
+    </div>
+  );
+}
 
 function BatchEditForm({ batch, onSave, onCancel }) {
   const [draft, setDraft] = useState({
@@ -985,10 +1195,8 @@ function BatchEditForm({ batch, onSave, onCancel }) {
     name: batch.name,
     tag: batch.tag || "",
     monthly: batch.monthly,
-    hasPackage: batch.hasPackage,
-    packageMonths: batch.packageMonths || "",
-    packagePrice: batch.packagePrice || "",
   });
+  const [packages, setPackages] = useState(getPackages(batch));
 
   const save = () => {
     if (!draft.time.trim() || !draft.name.trim() || !draft.monthly) return;
@@ -998,9 +1206,10 @@ function BatchEditForm({ batch, onSave, onCancel }) {
       name: draft.name.trim(),
       tag: draft.tag.trim(),
       monthly: Number(draft.monthly),
-      hasPackage: draft.hasPackage,
-      packageMonths: draft.hasPackage ? Number(draft.packageMonths) || 0 : 0,
-      packagePrice: draft.hasPackage ? Number(draft.packagePrice) || 0 : 0,
+      packages,
+      hasPackage: undefined,
+      packageMonths: undefined,
+      packagePrice: undefined,
     });
   };
 
@@ -1015,16 +1224,7 @@ function BatchEditForm({ batch, onSave, onCancel }) {
         <input placeholder="Monthly fee ₹" type="number" value={draft.monthly} onChange={(e) => setDraft((d) => ({ ...d, monthly: e.target.value }))} className="rounded-lg px-3 py-2 text-sm outline-none" style={{ ...inputStyle, fontFamily: "JetBrains Mono" }} />
         <input placeholder="Batch name" value={draft.name} onChange={(e) => setDraft((d) => ({ ...d, name: e.target.value }))} className="rounded-lg px-3 py-2 text-sm outline-none col-span-2" style={inputStyle} />
         <input placeholder="Tag (optional)" value={draft.tag} onChange={(e) => setDraft((d) => ({ ...d, tag: e.target.value }))} className="rounded-lg px-3 py-2 text-sm outline-none col-span-2" style={inputStyle} />
-        <label className="flex items-center gap-2 text-sm col-span-2" style={{ color: COLORS.ivory, fontFamily: "Inter" }}>
-          <input type="checkbox" checked={draft.hasPackage} onChange={(e) => setDraft((d) => ({ ...d, hasPackage: e.target.checked }))} style={{ accentColor: COLORS.amber }} />
-          Offer a multi-month package
-        </label>
-        {draft.hasPackage && (
-          <>
-            <input placeholder="Package months" type="number" value={draft.packageMonths} onChange={(e) => setDraft((d) => ({ ...d, packageMonths: e.target.value }))} className="rounded-lg px-3 py-2 text-sm outline-none" style={{ ...inputStyle, fontFamily: "JetBrains Mono" }} />
-            <input placeholder="Package price ₹" type="number" value={draft.packagePrice} onChange={(e) => setDraft((d) => ({ ...d, packagePrice: e.target.value }))} className="rounded-lg px-3 py-2 text-sm outline-none" style={{ ...inputStyle, fontFamily: "JetBrains Mono" }} />
-          </>
-        )}
+        <PackageEditor packages={packages} setPackages={setPackages} />
       </div>
       <p className="text-xs mt-2" style={{ color: COLORS.ivoryDim, fontFamily: "Inter" }}>
         Changing the fee here only affects new admissions going forward — existing students keep whatever amount was recorded when they joined.
@@ -1044,12 +1244,14 @@ function BatchEditForm({ batch, onSave, onCancel }) {
 function ManageBatches({ batches, setBatches, saveError }) {
   const [open, setOpen] = useState(false);
   const [editingId, setEditingId] = useState(null);
-  const [draft, setDraft] = useState({ time: "", period: "Evening", name: "", tag: "", monthly: "", hasPackage: false, packageMonths: "", packagePrice: "" });
+  const [draft, setDraft] = useState({ time: "", period: "Evening", name: "", tag: "", monthly: "" });
+  const [newPackages, setNewPackages] = useState([]);
 
   const addBatch = () => {
     if (!draft.time.trim() || !draft.name.trim() || !draft.monthly) return;
-    setBatches([...batches, { id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, time: draft.time.trim(), period: draft.period, name: draft.name.trim(), tag: draft.tag.trim(), monthly: Number(draft.monthly), hasPackage: draft.hasPackage, packageMonths: draft.hasPackage ? Number(draft.packageMonths) || 0 : 0, packagePrice: draft.hasPackage ? Number(draft.packagePrice) || 0 : 0, active: true }]);
-    setDraft({ time: "", period: "Evening", name: "", tag: "", monthly: "", hasPackage: false, packageMonths: "", packagePrice: "" });
+    setBatches([...batches, { id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, time: draft.time.trim(), period: draft.period, name: draft.name.trim(), tag: draft.tag.trim(), monthly: Number(draft.monthly), packages: newPackages, active: true }]);
+    setDraft({ time: "", period: "Evening", name: "", tag: "", monthly: "" });
+    setNewPackages([]);
   };
   const toggleActive = (id) => setBatches(batches.map((b) => (b.id === id ? { ...b, active: !b.active } : b)));
   const saveEdit = (id, patch) => {
@@ -1087,7 +1289,9 @@ function ManageBatches({ batches, setBatches, saveError }) {
                       <span style={{ fontFamily: "JetBrains Mono", color: COLORS.ivoryDim }}>{b.time}</span> · {b.name} {b.tag && <span style={{ color: COLORS.amber }}>({b.tag})</span>}
                       {!b.active && <span className="ml-2 text-xs" style={{ color: COLORS.pink }}>CANCELLED</span>}
                     </p>
-                    <p className="text-xs" style={{ color: COLORS.ivoryDim, fontFamily: "JetBrains Mono" }}>{money(b.monthly)}/mo{b.hasPackage ? ` · ${b.packageMonths}mo pkg ${money(b.packagePrice)}` : ""}</p>
+                    <p className="text-xs" style={{ color: COLORS.ivoryDim, fontFamily: "JetBrains Mono" }}>
+                      {money(b.monthly)}/mo{getPackages(b).map((p) => ` · ${p.months}mo pkg ${money(p.price)}`).join("")}
+                    </p>
                   </div>
                   <div className="flex items-center gap-2">
                     <button onClick={() => setEditingId(b.id)} title="Edit fee / details" className="px-2.5 py-1.5 rounded-lg text-xs font-semibold" style={{ background: COLORS.surfaceAlt, color: COLORS.amber, fontFamily: "Inter" }}>
@@ -1115,16 +1319,7 @@ function ManageBatches({ batches, setBatches, saveError }) {
               <input placeholder="Monthly fee ₹" type="number" value={draft.monthly} onChange={(e) => setDraft((d) => ({ ...d, monthly: e.target.value }))} className="rounded-lg px-3 py-2 text-sm outline-none" style={{ ...inputStyle, fontFamily: "JetBrains Mono" }} />
               <input placeholder="Batch name e.g. Hip-Hop" value={draft.name} onChange={(e) => setDraft((d) => ({ ...d, name: e.target.value }))} className="rounded-lg px-3 py-2 text-sm outline-none col-span-2" style={inputStyle} />
               <input placeholder="Tag (optional)" value={draft.tag} onChange={(e) => setDraft((d) => ({ ...d, tag: e.target.value }))} className="rounded-lg px-3 py-2 text-sm outline-none col-span-2" style={inputStyle} />
-              <label className="flex items-center gap-2 text-sm col-span-2" style={{ color: COLORS.ivory, fontFamily: "Inter" }}>
-                <input type="checkbox" checked={draft.hasPackage} onChange={(e) => setDraft((d) => ({ ...d, hasPackage: e.target.checked }))} style={{ accentColor: COLORS.amber }} />
-                Offer a multi-month package
-              </label>
-              {draft.hasPackage && (
-                <>
-                  <input placeholder="Package months" type="number" value={draft.packageMonths} onChange={(e) => setDraft((d) => ({ ...d, packageMonths: e.target.value }))} className="rounded-lg px-3 py-2 text-sm outline-none" style={{ ...inputStyle, fontFamily: "JetBrains Mono" }} />
-                  <input placeholder="Package price ₹" type="number" value={draft.packagePrice} onChange={(e) => setDraft((d) => ({ ...d, packagePrice: e.target.value }))} className="rounded-lg px-3 py-2 text-sm outline-none" style={{ ...inputStyle, fontFamily: "JetBrains Mono" }} />
-                </>
-              )}
+              <PackageEditor packages={newPackages} setPackages={setNewPackages} />
             </div>
             <button onClick={addBatch} className="mt-3 flex items-center gap-1.5 px-4 py-2 rounded-lg text-sm font-semibold" style={{ background: COLORS.amber, color: COLORS.bg, fontFamily: "Inter" }}>
               <Plus size={14} /> Add batch
@@ -1202,10 +1397,12 @@ function StatusChip({ status }) {
   );
 }
 
-function EditRow({ student, batch, settings, setSettings, onSave, onClose }) {
+function EditRow({ student, batch, batches, settings, setSettings, onSave, onClose }) {
   const [amountPaid, setAmountPaid] = useState(student.amountPaid);
   const [firmDueDate, setFirmDueDate] = useState(student.firmDueDate || student.nextDueDate || "");
   const [photo, setPhoto] = useState(student.photo || null);
+  const [batchId, setBatchId] = useState(student.batchId);
+  const [paymentMethod, setPaymentMethod] = useState(student.paymentMethod || "online");
   const [showConfirmMsg, setShowConfirmMsg] = useState(false);
   const [message, setMessage] = useState("");
 
@@ -1221,7 +1418,9 @@ function EditRow({ student, batch, settings, setSettings, onSave, onClose }) {
   };
 
   const buildConfirmMessage = () => {
-    const planLabel = batch?.hasPackage && student.plan === "package" ? `${batch.packageMonths}-month package` : "monthly plan";
+    const pkgs = getPackages(batch);
+    const matchedPkg = student.plan && student.plan !== "monthly" ? pkgs.find((p) => p.id === student.plan) : null;
+    const planLabel = matchedPkg ? `${matchedPkg.months}-month package` : "monthly plan";
     return `Hi ${student.name}, this is Dance Palace. We've received and confirmed your payment of ${money(student.totalFeeDue)} for the ${batch?.name || "class"} (${planLabel}). Welcome aboard — see you in class!`;
   };
 
@@ -1239,6 +1438,23 @@ function EditRow({ student, batch, settings, setSettings, onSave, onClose }) {
             <PassportPhoto photo={photo} onChange={setPhoto} width={64} />
           </div>
           <div>
+            <p className="text-xs mb-1" style={{ color: COLORS.ivoryDim, fontFamily: "Inter" }}>Batch</p>
+            <select value={batchId} onChange={(e) => setBatchId(e.target.value)} className="rounded-lg px-3 py-2 text-sm outline-none" style={inputStyle}>
+              {batches.map((b) => (<option key={b.id} value={b.id}>{b.time} · {b.name}{!b.active ? " (cancelled)" : ""}</option>))}
+            </select>
+          </div>
+          <div>
+            <p className="text-xs mb-1" style={{ color: COLORS.ivoryDim, fontFamily: "Inter" }}>Payment method</p>
+            <div className="flex gap-1.5">
+              <button type="button" onClick={() => setPaymentMethod("online")} className="px-3 py-2 rounded-lg text-xs" style={{ background: paymentMethod === "online" ? COLORS.amberDim : COLORS.bg, border: `1px solid ${paymentMethod === "online" ? COLORS.amber : COLORS.hairline}`, color: COLORS.ivory, fontFamily: "Inter" }}>
+                Online
+              </button>
+              <button type="button" onClick={() => setPaymentMethod("cash")} className="px-3 py-2 rounded-lg text-xs" style={{ background: paymentMethod === "cash" ? COLORS.amberDim : COLORS.bg, border: `1px solid ${paymentMethod === "cash" ? COLORS.amber : COLORS.hairline}`, color: COLORS.ivory, fontFamily: "Inter" }}>
+                Cash
+              </button>
+            </div>
+          </div>
+          <div>
             <p className="text-xs mb-1" style={{ color: COLORS.ivoryDim, fontFamily: "Inter" }}>Amount paid</p>
             <input type="number" value={amountPaid} onChange={(e) => setAmountPaid(e.target.value)} className="rounded-lg px-3 py-2 text-sm w-32 outline-none" style={{ ...inputStyle, fontFamily: "JetBrains Mono" }} />
           </div>
@@ -1246,12 +1462,12 @@ function EditRow({ student, batch, settings, setSettings, onSave, onClose }) {
             <p className="text-xs mb-1" style={{ color: COLORS.ivoryDim, fontFamily: "Inter" }}>Firm due date</p>
             <input type="date" value={firmDueDate} onChange={(e) => setFirmDueDate(e.target.value)} className="rounded-lg px-3 py-2 text-sm outline-none" style={{ ...inputStyle, fontFamily: "JetBrains Mono", colorScheme: "dark" }} />
           </div>
-          <button onClick={() => onSave({ amountPaid: Number(amountPaid) || 0, firmDueDate, nextDueDate: firmDueDate, photo })} className="px-4 py-2 rounded-lg text-sm font-semibold" style={{ background: COLORS.amber, color: COLORS.bg, fontFamily: "Inter" }}>
+          <button onClick={() => onSave({ amountPaid: Number(amountPaid) || 0, firmDueDate, nextDueDate: firmDueDate, photo, batchId, paymentMethod })} className="px-4 py-2 rounded-lg text-sm font-semibold" style={{ background: COLORS.amber, color: COLORS.bg, fontFamily: "Inter" }}>
             Save
           </button>
           <button
             onClick={() => {
-              onSave({ amountPaid: student.totalFeeDue, firmDueDate: student.firmDueDate, nextDueDate: student.nextDueDate, photo });
+              onSave({ amountPaid: student.totalFeeDue, firmDueDate: student.firmDueDate, nextDueDate: student.nextDueDate, photo, batchId, paymentMethod });
               openConfirmMessage();
             }}
             className="px-4 py-2 rounded-lg text-sm font-semibold flex items-center gap-1.5"
@@ -1499,6 +1715,7 @@ function StudentLedger({ students, updateStudent, removeStudent, addStudent, bat
                       <EditRow
                         student={s}
                         batch={b}
+                        batches={batches}
                         settings={settings}
                         setSettings={setSettings}
                         onClose={() => setOpenRow(null)}
@@ -1966,7 +2183,7 @@ export default function App() {
       ) : tab === "form" ? (
         <RegistrationForm batches={batches} settings={settings} students={students} onSubmit={addStudent} />
       ) : tab === "workshops" ? (
-        <PublicWorkshops workshops={workshops} addParticipant={addWorkshopParticipant} />
+        <PublicWorkshops workshops={workshops} settings={settings} addParticipant={addWorkshopParticipant} />
       ) : (
         <AdminGate pin={settings.pin || DEFAULT_PIN} unlocked={adminUnlocked} onUnlock={() => setAdminUnlocked(true)}>
           <AdminArea
