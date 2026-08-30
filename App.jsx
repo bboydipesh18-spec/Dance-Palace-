@@ -1432,6 +1432,40 @@ function EditRow({ student, batch, batches, settings, setSettings, onSave, onClo
   return (
     <tr style={{ background: COLORS.surfaceAlt }}>
       <td colSpan={10} className="p-4">
+        <div className="rounded-lg p-3 mb-4" style={{ background: COLORS.bg, border: `1px solid ${COLORS.hairline}` }}>
+          <p className="text-xs tracking-widest uppercase mb-2" style={{ color: COLORS.amber, fontFamily: "Inter" }}>Full Registration Details</p>
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-4 gap-y-2">
+            {[
+              ["Full name", student.name],
+              ["Gender", student.gender],
+              ["Age", student.age],
+              ["Phone", student.phone],
+              ["Email", student.email],
+              ["Occupation", student.occupation],
+              ["Emergency contact", student.emergency],
+              ["Date of admission", fmtDate(student.admissionDate || student.startDate)],
+              ["Form filled on", fmtDate(student.formFilledOn)],
+              ["Payment method", student.paymentMethod === "cash" ? "Cash" : "Online"],
+              ["Trial status", TRIAL_OPTIONS.find((t) => t.id === student.trial)?.label || "—"],
+            ].map(([label, value]) => (
+              <div key={label}>
+                <p className="text-xs" style={{ color: COLORS.ivoryDim, fontFamily: "Inter" }}>{label}</p>
+                <p className="text-sm" style={{ color: COLORS.ivory, fontFamily: "Inter" }}>{value || "—"}</p>
+              </div>
+            ))}
+          </div>
+          <div className="mt-2">
+            <p className="text-xs" style={{ color: COLORS.ivoryDim, fontFamily: "Inter" }}>Full address</p>
+            <p className="text-sm" style={{ color: COLORS.ivory, fontFamily: "Inter" }}>{student.address || "—"}</p>
+          </div>
+          {student.description && (
+            <div className="mt-2">
+              <p className="text-xs" style={{ color: COLORS.ivoryDim, fontFamily: "Inter" }}>Description / notes</p>
+              <p className="text-sm" style={{ color: COLORS.ivory, fontFamily: "Inter" }}>{student.description}</p>
+            </div>
+          )}
+        </div>
+
         <div className="flex flex-wrap items-end gap-4">
           <div>
             <p className="text-xs mb-1" style={{ color: COLORS.ivoryDim, fontFamily: "Inter" }}>Photo</p>
@@ -1781,13 +1815,13 @@ function PosterUpload({ poster, onChange }) {
   );
 }
 
-function AdminWorkshopCard({ workshop, onUpdate, onDelete }) {
+function AdminWorkshopCard({ workshop, allParticipants, updateParticipantItem, removeParticipantItem, onUpdate, onDelete }) {
   const [expanded, setExpanded] = useState(false);
-  const participants = workshop.participants || [];
+  const participants = allParticipants.filter((p) => p.workshopId === workshop.id);
   const paidCount = participants.filter((p) => p.paid).length;
 
-  const togglePaid = (id) => onUpdate({ participants: participants.map((p) => (p.id === id ? { ...p, paid: !p.paid } : p)) });
-  const removeParticipant = (id) => onUpdate({ participants: participants.filter((p) => p.id !== id) });
+  const togglePaid = (id, current) => updateParticipantItem(id, { paid: !current });
+  const removeParticipant = (id) => removeParticipantItem(id);
 
   return (
     <div className="rounded-xl overflow-hidden" style={{ background: COLORS.surface, border: `1px solid ${COLORS.hairline}` }}>
@@ -1826,7 +1860,7 @@ function AdminWorkshopCard({ workshop, onUpdate, onDelete }) {
               </div>
               <div className="flex items-center gap-2">
                 {!p.paid && <RemindButton name={p.name} phone={p.phone} amountDue={workshop.fee} dueDate={workshop.date} context={workshop.title} />}
-                <button onClick={() => togglePaid(p.id)} className="text-xs px-2.5 py-1 rounded-full font-bold" style={{ background: p.paid ? COLORS.sageDim : COLORS.hairlineSoft, color: p.paid ? COLORS.sage : COLORS.ivoryDim, fontFamily: "Inter" }}>
+                <button onClick={() => togglePaid(p.id, p.paid)} className="text-xs px-2.5 py-1 rounded-full font-bold" style={{ background: p.paid ? COLORS.sageDim : COLORS.hairlineSoft, color: p.paid ? COLORS.sage : COLORS.ivoryDim, fontFamily: "Inter" }}>
                   {p.paid ? "PAID" : "UNPAID"}
                 </button>
                 <button onClick={() => removeParticipant(p.id)} style={{ color: COLORS.ivoryDim }}><X size={14} /></button>
@@ -1839,12 +1873,12 @@ function AdminWorkshopCard({ workshop, onUpdate, onDelete }) {
   );
 }
 
-function AdminWorkshops({ workshops, addWorkshop, updateWorkshopItem, removeWorkshopItem }) {
+function AdminWorkshops({ workshops, addWorkshop, updateWorkshopItem, removeWorkshopItem, participants, updateParticipantItem, removeParticipantItem }) {
   const [draft, setDraft] = useState({ title: "", date: "", time: "", fee: "", description: "" });
 
   const createWorkshop = () => {
     if (!draft.title.trim()) return;
-    addWorkshop({ id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, title: draft.title.trim(), date: draft.date, time: draft.time.trim(), fee: Number(draft.fee) || 0, description: draft.description.trim(), poster: null, participants: [], createdAt: new Date().toISOString() });
+    addWorkshop({ id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, title: draft.title.trim(), date: draft.date, time: draft.time.trim(), fee: Number(draft.fee) || 0, description: draft.description.trim(), poster: null, createdAt: new Date().toISOString() });
     setDraft({ title: "", date: "", time: "", fee: "", description: "" });
   };
   const updateWorkshop = (id, patch) => updateWorkshopItem(id, patch);
@@ -1887,7 +1921,15 @@ function AdminWorkshops({ workshops, addWorkshop, updateWorkshopItem, removeWork
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {workshops.map((w) => (
-            <AdminWorkshopCard key={w.id} workshop={w} onUpdate={(patch) => updateWorkshop(w.id, patch)} onDelete={() => deleteWorkshop(w.id)} />
+            <AdminWorkshopCard
+              key={w.id}
+              workshop={w}
+              allParticipants={participants}
+              updateParticipantItem={updateParticipantItem}
+              removeParticipantItem={removeParticipantItem}
+              onUpdate={(patch) => updateWorkshop(w.id, patch)}
+              onDelete={() => deleteWorkshop(w.id)}
+            />
           ))}
         </div>
       )}
@@ -1967,7 +2009,7 @@ function RecoverOldData({ students, addStudent }) {
   );
 }
 
-function BackupPanel({ students, batches, workshops, settings, replaceStudents, setBatches, replaceWorkshops, setSettings }) {
+function BackupPanel({ students, batches, workshops, participants, settings, replaceStudents, setBatches, replaceWorkshops, replaceParticipants, setSettings }) {
   const fileRef = useRef(null);
   const [restored, setRestored] = useState(false);
   const [importError, setImportError] = useState(null);
@@ -1985,14 +2027,15 @@ function BackupPanel({ students, batches, workshops, settings, replaceStudents, 
     const headers = ["Workshop", "Date", "Time", "Fee", "Participant Name", "Participant Phone", "Paid"];
     const rows = [];
     workshops.forEach((w) => {
-      (w.participants || []).forEach((p) => rows.push([w.title, fmtDate(w.date), w.time, w.fee, p.name, p.phone, p.paid ? "Yes" : "No"]));
-      if (!w.participants || w.participants.length === 0) rows.push([w.title, fmtDate(w.date), w.time, w.fee, "—", "—", "—"]);
+      const wParticipants = participants.filter((p) => p.workshopId === w.id);
+      wParticipants.forEach((p) => rows.push([w.title, fmtDate(w.date), w.time, w.fee, p.name, p.phone, p.paid ? "Yes" : "No"]));
+      if (wParticipants.length === 0) rows.push([w.title, fmtDate(w.date), w.time, w.fee, "—", "—", "—"]);
     });
     downloadBlob(`dance-palace-workshops-${todayStr()}.csv`, rowsToCSV(headers, rows), "text/csv");
   };
 
   const exportFullBackup = () => {
-    const data = { exportedAt: new Date().toISOString(), students, batches, workshops, settings };
+    const data = { exportedAt: new Date().toISOString(), students, batches, workshops, participants, settings };
     downloadBlob(`dance-palace-backup-${todayStr()}.json`, JSON.stringify(data, null, 2), "application/json");
   };
 
@@ -2009,6 +2052,7 @@ function BackupPanel({ students, batches, workshops, settings, replaceStudents, 
         if (Array.isArray(data.students)) replaceStudents(data.students);
         if (Array.isArray(data.batches)) setBatches(data.batches);
         if (Array.isArray(data.workshops)) replaceWorkshops(data.workshops);
+        if (Array.isArray(data.participants)) replaceParticipants(data.participants);
         if (data.settings) setSettings(data.settings);
         setRestored(true);
         setTimeout(() => setRestored(false), 2500);
@@ -2044,7 +2088,7 @@ function BackupPanel({ students, batches, workshops, settings, replaceStudents, 
   );
 }
 
-function AdminArea({ students, updateStudent, removeStudent, addStudent, replaceStudents, batches, setBatches, workshops, addWorkshop, updateWorkshopItem, removeWorkshopItem, replaceWorkshops, settings, setSettings, onLock, studentError, batchError }) {
+function AdminArea({ students, updateStudent, removeStudent, addStudent, replaceStudents, batches, setBatches, workshops, addWorkshop, updateWorkshopItem, removeWorkshopItem, replaceWorkshops, participants, updateParticipantItem, removeParticipantItem, replaceParticipants, settings, setSettings, onLock, studentError, batchError }) {
   const [section, setSection] = useState("students");
   const [pinDraft, setPinDraft] = useState("");
   const [pinSaved, setPinSaved] = useState(false);
@@ -2085,7 +2129,15 @@ function AdminArea({ students, updateStudent, removeStudent, addStudent, replace
         />
       )}
       {section === "workshops" && (
-        <AdminWorkshops workshops={workshops} addWorkshop={addWorkshop} updateWorkshopItem={updateWorkshopItem} removeWorkshopItem={removeWorkshopItem} />
+        <AdminWorkshops
+          workshops={workshops}
+          addWorkshop={addWorkshop}
+          updateWorkshopItem={updateWorkshopItem}
+          removeWorkshopItem={removeWorkshopItem}
+          participants={participants}
+          updateParticipantItem={updateParticipantItem}
+          removeParticipantItem={removeParticipantItem}
+        />
       )}
       {section === "settings" && (
         <div className="max-w-sm rounded-xl p-5" style={{ background: COLORS.surface, border: `1px solid ${COLORS.hairline}` }}>
@@ -2112,10 +2164,12 @@ function AdminArea({ students, updateStudent, removeStudent, addStudent, replace
             students={students}
             batches={batches}
             workshops={workshops}
+            participants={participants}
             settings={settings}
             replaceStudents={replaceStudents}
             setBatches={setBatches}
             replaceWorkshops={replaceWorkshops}
+            replaceParticipants={replaceParticipants}
             setSettings={setSettings}
           />
         </div>
@@ -2148,16 +2202,15 @@ export default function App() {
   const { items: students, addItem: addStudent, updateItem: updateStudent, removeItem: removeStudent, replaceAll: replaceStudents, loading: loadingStudents, error: studentError } = useDocCollection("dp-students-items");
   const { items: batches, setItems: setBatches, loading: loadingBatches, error: batchError } = useCollection("dp-batches", DEFAULT_BATCHES);
   const { items: workshops, addItem: addWorkshop, updateItem: updateWorkshopItem, removeItem: removeWorkshopItem, replaceAll: replaceWorkshops, loading: loadingWorkshops, error: workshopError } = useDocCollection("dp-workshops-items");
+  const { items: participants, addItem: addParticipantItem, updateItem: updateParticipantItem, removeItem: removeParticipantItem, replaceAll: replaceParticipants, loading: loadingParticipants, error: participantError } = useDocCollection("dp-participants-items");
   const { items: settings, setItems: setSettings, loading: loadingSettings, error: settingsError } = useCollection("dp-settings", { pin: DEFAULT_PIN });
 
   const addWorkshopParticipant = (workshopId, participant) => {
-    const w = workshops.find((x) => x.id === workshopId);
-    if (!w) return;
-    updateWorkshopItem(workshopId, { participants: [...(w.participants || []), participant] });
+    addParticipantItem({ ...participant, workshopId });
   };
 
-  const loading = loadingStudents || loadingBatches || loadingWorkshops || loadingSettings;
-  const error = studentError || batchError || workshopError || settingsError;
+  const loading = loadingStudents || loadingBatches || loadingWorkshops || loadingParticipants || loadingSettings;
+  const error = studentError || batchError || workshopError || participantError || settingsError;
 
   return (
     <div className="min-h-screen" style={{ background: COLORS.bg }}>
@@ -2199,6 +2252,10 @@ export default function App() {
             updateWorkshopItem={updateWorkshopItem}
             removeWorkshopItem={removeWorkshopItem}
             replaceWorkshops={replaceWorkshops}
+            participants={participants}
+            updateParticipantItem={updateParticipantItem}
+            removeParticipantItem={removeParticipantItem}
+            replaceParticipants={replaceParticipants}
             settings={settings}
             setSettings={setSettings}
             studentError={studentError}
