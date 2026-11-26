@@ -114,6 +114,18 @@ function addMonths(dateStr, months) {
   d.setMonth(d.getMonth() + months);
   return d.toISOString().slice(0, 10);
 }
+function addDays(dateStr, days) {
+  const d = new Date(dateStr);
+  d.setDate(d.getDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+// Every student should always have a usable next-due date, even a free
+// trial (used as a "follow up by" date) or a legacy record missing one.
+function computeNextDue(startDate, cycleMonths) {
+  const base = startDate || todayStr();
+  if (cycleMonths > 0) return addMonths(base, cycleMonths);
+  return addDays(base, 3); // trial / zero-cycle: follow up in 3 days
+}
 function todayStr() {
   return new Date().toISOString().slice(0, 10);
 }
@@ -629,7 +641,7 @@ function RegistrationForm({ batches, settings, students, onSubmit }) {
   const handleSubmit = () => {
     setAttempted(true);
     if (!valid) return;
-    const nextDueDate = fee.cycleMonths > 0 ? addMonths(form.startDate, fee.cycleMonths) : null;
+    const nextDueDate = computeNextDue(form.startDate, fee.cycleMonths);
     onSubmit({
       id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
       name: form.name.trim(),
@@ -1399,7 +1411,7 @@ function StatusChip({ status }) {
 
 function EditRow({ student, batch, batches, settings, setSettings, onSave, onClose }) {
   const [amountPaid, setAmountPaid] = useState(student.amountPaid);
-  const [firmDueDate, setFirmDueDate] = useState(student.firmDueDate || student.nextDueDate || "");
+  const [firmDueDate, setFirmDueDate] = useState(student.firmDueDate || student.nextDueDate || computeNextDue(student.startDate, 1));
   const [photo, setPhoto] = useState(student.photo || null);
   const [batchId, setBatchId] = useState(student.batchId);
   const [paymentMethod, setPaymentMethod] = useState(student.paymentMethod || "online");
@@ -1656,10 +1668,37 @@ function StudentLedger({ students, updateStudent, removeStudent, addStudent, bat
     return c;
   }, [students]);
 
+  const missingDueCount = useMemo(() => students.filter((s) => !s.nextDueDate).length, [students]);
+  const [fixingDue, setFixingDue] = useState(false);
+
+  const fixMissingDueDates = async () => {
+    setFixingDue(true);
+    try {
+      for (const s of students) {
+        if (!s.nextDueDate) {
+          const d = computeNextDue(s.startDate, 1);
+          await updateStudent(s.id, { nextDueDate: d, firmDueDate: s.firmDueDate || d });
+        }
+      }
+    } finally {
+      setFixingDue(false);
+    }
+  };
+
   return (
     <div>
       <ManageBatches batches={batches} setBatches={setBatches} saveError={batchError} />
       <AddStudent batches={batches} onAdd={addStudent} />
+      {missingDueCount > 0 && (
+        <div className="rounded-xl p-4 mb-6 flex items-center justify-between flex-wrap gap-3" style={{ background: COLORS.amberDim, border: `1px solid ${COLORS.amber}55` }}>
+          <p className="text-sm" style={{ color: COLORS.amber, fontFamily: "Inter" }}>
+            {missingDueCount} student{missingDueCount > 1 ? "s have" : " has"} no due date saved — fix them in one tap.
+          </p>
+          <button onClick={fixMissingDueDates} disabled={fixingDue} className="px-4 py-2 rounded-lg text-sm font-semibold" style={{ background: COLORS.amber, color: COLORS.bg, fontFamily: "Inter" }}>
+            {fixingDue ? "Fixing…" : `Fix ${missingDueCount} due date${missingDueCount > 1 ? "s" : ""}`}
+          </button>
+        </div>
+      )}
       <DueSoonPanel students={students} batchLookup={batchLookup} />
 
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-6">
