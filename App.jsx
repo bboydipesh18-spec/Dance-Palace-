@@ -1441,6 +1441,36 @@ function EditRow({ student, batch, batches, settings, setSettings, onSave, onClo
     setShowConfirmMsg(true);
   };
 
+  // What one billing cycle is for this student's plan: a package (e.g. 3
+  // months) renews every N months at the package price; plain "monthly"
+  // renews every 1 month at the batch's monthly fee.
+  const cycleInfo = () => {
+    const pkgs = getPackages(batch);
+    const matchedPkg = student.plan && student.plan !== "monthly" ? pkgs.find((p) => p.id === student.plan) : null;
+    if (matchedPkg) return { months: matchedPkg.months || 1, fee: matchedPkg.price || 0 };
+    return { months: 1, fee: batch?.monthly || 0 };
+  };
+
+  // Approving this cycle's payment should always leave the student with a
+  // fresh due date for the NEXT cycle already showing — every month for a
+  // monthly plan, and right after the package period ends for a package —
+  // instead of the due date staying frozen on the date they first joined.
+  const approvePayment = () => {
+    const { months, fee } = cycleInfo();
+    const baseDate = student.nextDueDate || student.firmDueDate || student.startDate || todayStr();
+    const newDueDate = addMonths(baseDate, months);
+    onSave({
+      amountPaid: 0,
+      totalFeeDue: fee,
+      firmDueDate: newDueDate,
+      nextDueDate: newDueDate,
+      photo,
+      batchId,
+      paymentMethod,
+    });
+    openConfirmMessage();
+  };
+
   return (
     <tr style={{ background: COLORS.surfaceAlt }}>
       <td colSpan={10} className="p-4">
@@ -1512,10 +1542,7 @@ function EditRow({ student, batch, batches, settings, setSettings, onSave, onClo
             Save
           </button>
           <button
-            onClick={() => {
-              onSave({ amountPaid: student.totalFeeDue, firmDueDate: student.firmDueDate, nextDueDate: student.nextDueDate, photo, batchId, paymentMethod });
-              openConfirmMessage();
-            }}
+            onClick={approvePayment}
             className="px-4 py-2 rounded-lg text-sm font-semibold flex items-center gap-1.5"
             style={{ background: COLORS.sageDim, color: COLORS.sage, fontFamily: "Inter" }}
           >
