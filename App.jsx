@@ -1439,6 +1439,7 @@ function StatusChip({ status }) {
 function EditRow({ student, batch, batches, settings, setSettings, onSave, onClose }) {
   const [amountPaid, setAmountPaid] = useState(student.amountPaid);
   const [firmDueDate, setFirmDueDate] = useState(student.firmDueDate || student.nextDueDate || computeNextDue(student.startDate, 1));
+  const [lastPaidOn, setLastPaidOn] = useState(todayStr());
   const [photo, setPhoto] = useState(student.photo || null);
   const [batchId, setBatchId] = useState(student.batchId);
   const [paymentMethod, setPaymentMethod] = useState(student.paymentMethod || "online");
@@ -1564,6 +1565,26 @@ function EditRow({ student, batch, batches, settings, setSettings, onSave, onClo
           <div>
             <p className="text-xs mb-1" style={{ color: COLORS.ivoryDim, fontFamily: "Inter" }}>Firm due date</p>
             <input type="date" value={firmDueDate} onChange={(e) => setFirmDueDate(e.target.value)} className="rounded-lg px-3 py-2 text-sm outline-none" style={{ ...inputStyle, fontFamily: "JetBrains Mono", colorScheme: "dark" }} />
+          </div>
+          <div>
+            <p className="text-xs mb-1" style={{ color: COLORS.ivoryDim, fontFamily: "Inter" }}>
+              If their due date here is stuck old — pick the date they actually last paid, then tap the button to calculate the correct next due date for you.
+            </p>
+            <div className="flex gap-2">
+              <input type="date" value={lastPaidOn} onChange={(e) => setLastPaidOn(e.target.value)} className="rounded-lg px-3 py-2 text-sm outline-none" style={{ ...inputStyle, fontFamily: "JetBrains Mono", colorScheme: "dark" }} />
+              <button
+                type="button"
+                onClick={() => {
+                  if (!lastPaidOn) return;
+                  const { months } = cycleInfo();
+                  setFirmDueDate(addMonths(lastPaidOn, months));
+                }}
+                className="px-3 py-2 rounded-lg text-xs font-semibold"
+                style={{ background: COLORS.hairlineSoft, color: COLORS.ivory, fontFamily: "Inter" }}
+              >
+                Calculate due date
+              </button>
+            </div>
           </div>
           <button onClick={() => onSave({ amountPaid: Number(amountPaid) || 0, firmDueDate, nextDueDate: firmDueDate, photo, batchId, paymentMethod })} className="px-4 py-2 rounded-lg text-sm font-semibold" style={{ background: COLORS.amber, color: COLORS.bg, fontFamily: "Inter" }}>
             Save
