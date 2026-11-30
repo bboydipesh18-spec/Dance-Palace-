@@ -1568,9 +1568,29 @@ function EditRow({ student, batch, batches, settings, setSettings, onSave, onClo
           </div>
           <div>
             <p className="text-xs mb-1" style={{ color: COLORS.ivoryDim, fontFamily: "Inter" }}>
-              If their due date here is stuck old — pick the date they actually last paid, then tap the button to calculate the correct next due date for you.
+              If their due date here is stuck old — tap this to count it forward automatically to the correct upcoming cycle, no typing needed.
             </p>
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  const { months } = cycleInfo();
+                  let d = firmDueDate || student.nextDueDate || student.startDate || todayStr();
+                  let safety = 0;
+                  while (d < todayStr() && safety < 60) {
+                    d = addMonths(d, months);
+                    safety++;
+                  }
+                  setFirmDueDate(d);
+                }}
+                className="px-3 py-2 rounded-lg text-xs font-semibold"
+                style={{ background: COLORS.sageDim, color: COLORS.sage, fontFamily: "Inter" }}
+              >
+                Auto-count to current cycle
+              </button>
+              <span className="text-xs self-center" style={{ color: COLORS.ivoryDim, fontFamily: "Inter" }}>or pick their exact last-paid date below</span>
+            </div>
+            <div className="flex gap-2 mt-2">
               <input type="date" value={lastPaidOn} onChange={(e) => setLastPaidOn(e.target.value)} className="rounded-lg px-3 py-2 text-sm outline-none" style={{ ...inputStyle, fontFamily: "JetBrains Mono", colorScheme: "dark" }} />
               <button
                 type="button"
@@ -1582,7 +1602,7 @@ function EditRow({ student, batch, batches, settings, setSettings, onSave, onClo
                 className="px-3 py-2 rounded-lg text-xs font-semibold"
                 style={{ background: COLORS.hairlineSoft, color: COLORS.ivory, fontFamily: "Inter" }}
               >
-                Calculate due date
+                Calculate from that date
               </button>
             </div>
           </div>
