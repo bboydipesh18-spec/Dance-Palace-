@@ -150,6 +150,17 @@ function computeStatus(student) {
   return "Pending";
 }
 
+// A student is "inactive" either because the admin explicitly marked them
+// as left/not-coming, or because their whole batch was cancelled (e.g. a
+// Garba season that's over). Either way their data stays, but they should
+// stop cluttering the regular active roster, due-date panel and reminders.
+function isInactiveStudent(student, batchLookup) {
+  if (student.active === false) return true;
+  const b = batchLookup ? batchLookup[student.batchId] : null;
+  if (b && b.active === false) return true;
+  return false;
+}
+
 const STATUS_STYLE = {
   Paid: { color: COLORS.sage, bg: COLORS.sageDim, label: "PAID" },
   Partial: { color: COLORS.amber, bg: COLORS.amberDim, label: "PARTIAL" },
@@ -1373,10 +1384,11 @@ function RemindButton({ name, phone, amountDue, dueDate, context }) {
 function DueSoonPanel({ students, batchLookup }) {
   const flagged = useMemo(() => {
     return students
+      .filter((s) => !isInactiveStudent(s, batchLookup))
       .map((s) => ({ ...s, status: computeStatus(s), daysLeft: daysUntil(s.nextDueDate) }))
       .filter((s) => (s.status === "Overdue" || s.status === "Pending" || s.status === "Partial") && s.nextDueDate && s.daysLeft <= 3)
       .sort((a, b) => a.daysLeft - b.daysLeft);
-  }, [students]);
+  }, [students, batchLookup]);
 
   if (flagged.length === 0) return null;
 
@@ -1679,12 +1691,15 @@ function StudentLedger({ students, updateStudent, removeStudent, addStudent, bat
   const [query, setQuery] = useState("");
   const [batchFilter, setBatchFilter] = useState("all");
   const [statusFilter, setStatusFilter] = useState("all");
+  const [viewFilter, setViewFilter] = useState("active"); // active | left | all
   const [openRow, setOpenRow] = useState(null);
 
   const batchLookup = useMemo(() => Object.fromEntries(batches.map((b) => [b.id, b])), [batches]);
 
   const filtered = useMemo(() => {
-    return students.map((s) => ({ ...s, status: computeStatus(s) })).filter((s) => {
+    return students.map((s) => ({ ...s, status: computeStatus(s), inactive: isInactiveStudent(s, batchLookup) })).filter((s) => {
+      if (viewFilter === "active" && s.inactive) return false;
+      if (viewFilter === "left" && !s.inactive) return false;
       if (batchFilter !== "all" && s.batchId !== batchFilter) return false;
       if (statusFilter !== "all" && s.status !== statusFilter) return false;
       if (query) {
@@ -1693,13 +1708,15 @@ function StudentLedger({ students, updateStudent, removeStudent, addStudent, bat
       }
       return true;
     });
-  }, [students, batchFilter, statusFilter, query]);
+  }, [students, batchFilter, statusFilter, viewFilter, query, batchLookup]);
 
   const counts = useMemo(() => {
     const c = { Paid: 0, Partial: 0, Pending: 0, Overdue: 0 };
-    students.forEach((s) => (c[computeStatus(s)] += 1));
+    students.filter((s) => !isInactiveStudent(s, batchLookup)).forEach((s) => (c[computeStatus(s)] += 1));
     return c;
-  }, [students]);
+  }, [students, batchLookup]);
+
+  const leftCount = useMemo(() => students.filter((s) => isInactiveStudent(s, batchLookup)).length, [students, batchLookup]);
 
   const missingDueCount = useMemo(() => students.filter((s) => !s.nextDueDate).length, [students]);
   const [fixingDue, setFixingDue] = useState(false);
@@ -1761,6 +1778,11 @@ function StudentLedger({ students, updateStudent, removeStudent, addStudent, bat
           <option value="all">All statuses</option>
           {Object.keys(STATUS_STYLE).map((s) => (<option key={s} value={s}>{s}</option>))}
         </select>
+        <select value={viewFilter} onChange={(e) => setViewFilter(e.target.value)} className="rounded-lg px-3 py-2 text-sm outline-none" style={inputStyle}>
+          <option value="active">Active students</option>
+          <option value="left">Left / not coming{leftCount > 0 ? ` (${leftCount})` : ""}</option>
+          <option value="all">All (active + left)</option>
+        </select>
       </div>
 
       <div className="rounded-xl overflow-hidden" style={{ background: COLORS.surface, border: `1px solid ${COLORS.hairline}` }}>
@@ -1792,8 +1814,17 @@ function StudentLedger({ students, updateStudent, removeStudent, addStudent, bat
                           </div>
                         )}
                       </td>
-                      <td className="px-4 py-3" style={{ color: COLORS.ivory, fontWeight: 600 }}>{s.name}</td>
-                      <td className="px-4 py-3" style={{ color: COLORS.ivoryDim }}>{b ? b.time : "—"}<br /><span style={{ color: COLORS.ivory }}>{b ? b.name : "Deleted batch"}</span></td>
+                      <td className="px-4 py-3" style={{ color: COLORS.ivory, fontWeight: 600 }}>
+                        {s.name}
+                        {s.active === false && (
+                          <span className="ml-2 px-1.5 py-0.5 rounded text-xs" style={{ background: COLORS.hairlineSoft, color: COLORS.ivoryDim, fontFamily: "Inter" }}>LEFT</span>
+                        )}
+                      </td>
+                      <td className="px-4 py-3" style={{ color: COLORS.ivoryDim }}>
+                        {b ? b.time : "—"}<br />
+                        <span style={{ color: COLORS.ivory }}>{b ? b.name : "Deleted batch"}</span>
+                        {b && !b.active && <span style={{ color: COLORS.pink }}> (cancelled)</span>}
+                      </td>
                       <td className="px-4 py-3" style={{ color: COLORS.ivoryDim, fontFamily: "JetBrains Mono" }}>{s.phone}</td>
                       <td className="px-4 py-3" style={{ color: COLORS.ivoryDim, fontFamily: "JetBrains Mono" }}>{fmtDate(s.startDate)}</td>
                       <td className="px-4 py-3" style={{ color: COLORS.ivory, fontFamily: "JetBrains Mono" }}>{money(s.totalFeeDue)}</td>
@@ -1803,6 +1834,17 @@ function StudentLedger({ students, updateStudent, removeStudent, addStudent, bat
                       <td className="px-4 py-3">
                         <div className="flex items-center gap-2">
                           <RemindButton name={s.name} phone={s.phone} amountDue={Number(s.totalFeeDue) - Number(s.amountPaid)} dueDate={s.nextDueDate} context={b?.name || "class"} />
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              updateStudent(s.id, { active: s.active === false ? true : false });
+                            }}
+                            title={s.active === false ? "Mark as active again" : "Mark as left / not coming — keeps their data"}
+                            className="p-1.5 rounded-lg"
+                            style={{ background: COLORS.hairlineSoft, color: s.active === false ? COLORS.sage : COLORS.amber }}
+                          >
+                            {s.active === false ? <Undo2 size={12} /> : <Ban size={12} />}
+                          </button>
                           <button
                             onClick={(e) => {
                               e.stopPropagation();
