@@ -137,8 +137,14 @@ function fmtDate(dateStr) {
 function computeStatus(student) {
   const paid = Number(student.amountPaid) || 0;
   const due = Number(student.totalFeeDue) || 0;
-  const isOverdue = student.nextDueDate && todayStr() > student.nextDueDate && paid < due;
-  if (isOverdue) return "Overdue";
+  // Once the due date has passed, the student owes for a NEW cycle —
+  // being fully paid for the old (already-passed) cycle doesn't cover
+  // that, so it must flag as needing attention even though "amountPaid"
+  // still equals the old "totalFeeDue". Without this, a student who was
+  // marked Paid once stays green forever and never shows up for renewal,
+  // even months after their due date quietly went by.
+  const dueDatePassed = student.nextDueDate && todayStr() > student.nextDueDate;
+  if (dueDatePassed) return "Overdue";
   if (paid >= due && due > 0) return "Paid";
   if (paid > 0) return "Partial";
   return "Pending";
