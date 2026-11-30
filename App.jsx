@@ -1363,10 +1363,19 @@ function ManageBatches({ batches, setBatches, saveError }) {
 /* ---------------- Admin: Students ledger ---------------- */
 
 function RemindButton({ name, phone, amountDue, dueDate, context }) {
-  if (!phone || amountDue <= 0) return null;
-  const message = `Hi ${name}, this is a reminder from Dance Palace. Your ${context} fee balance of ${money(amountDue)} is${
-    dueDate ? ` due by ${fmtDate(dueDate)}` : " pending"
-  }. Please clear it at your earliest convenience. Thank you!`;
+  // Show this whenever there's money owed OR a due date to renew for —
+  // a student who paid their last cycle in full still needs a reminder
+  // once that cycle's due date arrives, even though their balance is ₹0.
+  if (!phone) return null;
+  if (amountDue <= 0 && !dueDate) return null;
+  const message =
+    amountDue > 0
+      ? `Hi ${name}, this is a reminder from Dance Palace. Your ${context} fee balance of ${money(amountDue)} is${
+          dueDate ? ` due by ${fmtDate(dueDate)}` : " pending"
+        }. Please clear it at your earliest convenience. Thank you!`
+      : `Hi ${name}, this is a reminder from Dance Palace. Your ${context} membership is due for renewal${
+          dueDate ? ` on ${fmtDate(dueDate)}` : ""
+        }. Please confirm so we can continue your classes without interruption. Thank you!`;
   return (
     <a
       href={whatsappLink(phone, message)}
