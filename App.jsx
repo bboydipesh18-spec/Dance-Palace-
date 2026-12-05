@@ -134,18 +134,69 @@ function fmtDate(dateStr) {
   const d = new Date(dateStr);
   return d.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" });
 }
-function computeStatus(student) {
+// What one billing cycle is for this student's plan: a package (e.g. 3
+// months) renews every N months at the package price; plain "monthly"
+// renews every 1 month at the batch's monthly fee.
+function getCycleMonths(student, batch) {
+  const pkgs = getPackages(batch);
+  const matchedPkg = student?.plan && student.plan !== "monthly" ? pkgs.find((p) => p.id === student.plan) : null;
+  return (matchedPkg ? matchedPkg.months : 1) || 1;
+}
+function getCycleFee(student, batch) {
+  const pkgs = getPackages(batch);
+  const matchedPkg = student?.plan && student.plan !== "monthly" ? pkgs.find((p) => p.id === student.plan) : null;
+  return matchedPkg ? matchedPkg.price || 0 : batch?.monthly || 0;
+}
+
+// The due date for a student's CURRENT billing cycle, counted purely from
+// their admission date — never a stored value that can go stale. Every
+// time this runs (every page load, every month that passes) it recomputes
+// fresh, so it always reflects "admission date + however many whole
+// cycles have happened since," with no admin action required.
+function deriveCurrentDueDate(student, batch) {
+  // A trial student (day1/day2) who hasn't been converted into a paying
+  // admission yet isn't on a billing cycle at all — keep showing their
+  // short follow-up window instead of pretending they're on a monthly
+  // cycle. The moment they're marked paid, they're flipped to a regular
+  // admission (trial: "new") and the real cycle math below takes over.
+  if (student?.trial === "day1" || student?.trial === "day2") {
+    return student?.nextDueDate || computeNextDue(student?.startDate, 0);
+  }
+  const months = getCycleMonths(student, batch);
+  if (!student?.startDate) return student?.nextDueDate || student?.firmDueDate || null;
+  const today = todayStr();
+  let d = addMonths(student.startDate, months); // the first-ever due date for this student
+  let safety = 0;
+  while (safety < 600) {
+    const next = addMonths(d, months);
+    if (next > today) break;
+    d = next;
+    safety++;
+  }
+  return d; // the most recent cycle boundary that has arrived (or the first one, if it's still upcoming)
+}
+
+function computeStatus(student, batch) {
   const paid = Number(student.amountPaid) || 0;
   const due = Number(student.totalFeeDue) || 0;
-  // Once the due date has passed, the student owes for a NEW cycle —
-  // being fully paid for the old (already-passed) cycle doesn't cover
-  // that, so it must flag as needing attention even though "amountPaid"
-  // still equals the old "totalFeeDue". Without this, a student who was
-  // marked Paid once stays green forever and never shows up for renewal,
-  // even months after their due date quietly went by.
-  const dueDatePassed = student.nextDueDate && todayStr() > student.nextDueDate;
-  if (dueDatePassed) return "Overdue";
-  if (paid >= due && due > 0) return "Paid";
+  // A trial (day1/day2) that hasn't been converted yet isn't on a billing
+  // cycle — its "due date" is just a short follow-up window for the
+  // admin, so judge it the simple way instead of by cycle math.
+  if (student.trial === "day1" || student.trial === "day2") {
+    const dueDate = student.nextDueDate || computeNextDue(student.startDate, 0);
+    if (dueDate && todayStr() > dueDate) return "Overdue";
+    if (paid >= due && due > 0) return "Paid";
+    if (paid > 0) return "Partial";
+    return "Pending";
+  }
+  const derivedDue = deriveCurrentDueDate(student, batch);
+  // "nextDueDate" is used as the paid-through marker: the last cycle date
+  // that was actually confirmed paid via "Mark Paid". If that's at or past
+  // the current cycle's due date, this cycle is covered.
+  const paidThrough = student.nextDueDate || null;
+  const coveredForNow = paidThrough && derivedDue && paidThrough >= derivedDue;
+  if (coveredForNow) return "Paid";
+  if (derivedDue && todayStr() >= derivedDue) return "Overdue";
   if (paid > 0) return "Partial";
   return "Pending";
 }
@@ -1394,8 +1445,12 @@ function DueSoonPanel({ students, batchLookup }) {
   const flagged = useMemo(() => {
     return students
       .filter((s) => !isInactiveStudent(s, batchLookup))
-      .map((s) => ({ ...s, status: computeStatus(s), daysLeft: daysUntil(s.nextDueDate) }))
-      .filter((s) => (s.status === "Overdue" || s.status === "Pending" || s.status === "Partial") && s.nextDueDate && s.daysLeft <= 3)
+      .map((s) => {
+        const batch = batchLookup[s.batchId];
+        const dueDate = deriveCurrentDueDate(s, batch);
+        return { ...s, status: computeStatus(s, batch), dueDate, daysLeft: daysUntil(dueDate) };
+      })
+      .filter((s) => (s.status === "Overdue" || s.status === "Pending" || s.status === "Partial") && s.dueDate && s.daysLeft <= 3)
       .sort((a, b) => a.daysLeft - b.daysLeft);
   }, [students, batchLookup]);
 
@@ -1417,7 +1472,7 @@ function DueSoonPanel({ students, batchLookup }) {
                   {money(balance)} · {s.daysLeft < 0 ? `${Math.abs(s.daysLeft)}d overdue` : s.daysLeft === 0 ? "due today" : `due in ${s.daysLeft}d`}
                 </p>
               </div>
-              <RemindButton name={s.name} phone={s.phone} amountDue={balance} dueDate={s.nextDueDate} context={batchLookup[s.batchId]?.name || "class"} />
+              <RemindButton name={s.name} phone={s.phone} amountDue={balance} dueDate={s.dueDate} context={batchLookup[s.batchId]?.name || "class"} />
             </div>
           );
         })}
@@ -1438,8 +1493,7 @@ function StatusChip({ status }) {
 
 function EditRow({ student, batch, batches, settings, setSettings, onSave, onClose }) {
   const [amountPaid, setAmountPaid] = useState(student.amountPaid);
-  const [firmDueDate, setFirmDueDate] = useState(student.firmDueDate || student.nextDueDate || computeNextDue(student.startDate, 1));
-  const [lastPaidOn, setLastPaidOn] = useState(todayStr());
+  const [firmDueDate, setFirmDueDate] = useState(student.firmDueDate || student.nextDueDate || deriveCurrentDueDate(student, batch));
   const [photo, setPhoto] = useState(student.photo || null);
   const [batchId, setBatchId] = useState(student.batchId);
   const [paymentMethod, setPaymentMethod] = useState(student.paymentMethod || "online");
@@ -1469,29 +1523,24 @@ function EditRow({ student, batch, batches, settings, setSettings, onSave, onClo
     setShowConfirmMsg(true);
   };
 
-  // What one billing cycle is for this student's plan: a package (e.g. 3
-  // months) renews every N months at the package price; plain "monthly"
-  // renews every 1 month at the batch's monthly fee.
-  const cycleInfo = () => {
-    const pkgs = getPackages(batch);
-    const matchedPkg = student.plan && student.plan !== "monthly" ? pkgs.find((p) => p.id === student.plan) : null;
-    if (matchedPkg) return { months: matchedPkg.months || 1, fee: matchedPkg.price || 0 };
-    return { months: 1, fee: batch?.monthly || 0 };
-  };
-
-  // Approving this cycle's payment should always leave the student with a
-  // fresh due date for the NEXT cycle already showing — every month for a
-  // monthly plan, and right after the package period ends for a package —
-  // instead of the due date staying frozen on the date they first joined.
+  // Marking this cycle paid always leaves the student with the correct due
+  // date already showing — counted automatically from their admission
+  // date, never from a date that can go stale. "nextDueDate" is used as
+  // the paid-through marker: as soon as the calendar rolls past it without
+  // a new "Mark Paid", the student flips back to Overdue on its own.
   const approvePayment = () => {
-    const { months, fee } = cycleInfo();
-    const baseDate = student.nextDueDate || student.firmDueDate || student.startDate || todayStr();
-    const newDueDate = addMonths(baseDate, months);
+    // Marking a trial student paid converts them into a regular admission,
+    // so from here on their due date follows the real monthly/package
+    // cycle instead of the short trial follow-up window.
+    const converted = student.trial === "day1" || student.trial === "day2" ? { ...student, trial: "new" } : student;
+    const fee = getCycleFee(converted, batch);
+    const currentDue = deriveCurrentDueDate(converted, batch);
     onSave({
-      amountPaid: 0,
+      trial: converted.trial,
+      amountPaid: fee,
       totalFeeDue: fee,
-      firmDueDate: newDueDate,
-      nextDueDate: newDueDate,
+      firmDueDate: currentDue,
+      nextDueDate: currentDue,
       photo,
       batchId,
       paymentMethod,
@@ -1563,46 +1612,18 @@ function EditRow({ student, batch, batches, settings, setSettings, onSave, onClo
             <input type="number" value={amountPaid} onChange={(e) => setAmountPaid(e.target.value)} className="rounded-lg px-3 py-2 text-sm w-32 outline-none" style={{ ...inputStyle, fontFamily: "JetBrains Mono" }} />
           </div>
           <div>
-            <p className="text-xs mb-1" style={{ color: COLORS.ivoryDim, fontFamily: "Inter" }}>Firm due date</p>
-            <input type="date" value={firmDueDate} onChange={(e) => setFirmDueDate(e.target.value)} className="rounded-lg px-3 py-2 text-sm outline-none" style={{ ...inputStyle, fontFamily: "JetBrains Mono", colorScheme: "dark" }} />
-          </div>
-          <div>
             <p className="text-xs mb-1" style={{ color: COLORS.ivoryDim, fontFamily: "Inter" }}>
-              If their due date here is stuck old — tap this to count it forward automatically to the correct upcoming cycle, no typing needed.
+              Paid through (auto-counted from their admission date — only change this for a manual override, e.g. a grace extension)
             </p>
             <div className="flex flex-wrap gap-2">
+              <input type="date" value={firmDueDate} onChange={(e) => setFirmDueDate(e.target.value)} className="rounded-lg px-3 py-2 text-sm outline-none" style={{ ...inputStyle, fontFamily: "JetBrains Mono", colorScheme: "dark" }} />
               <button
                 type="button"
-                onClick={() => {
-                  const { months } = cycleInfo();
-                  let d = firmDueDate || student.nextDueDate || student.startDate || todayStr();
-                  let safety = 0;
-                  while (d < todayStr() && safety < 60) {
-                    d = addMonths(d, months);
-                    safety++;
-                  }
-                  setFirmDueDate(d);
-                }}
-                className="px-3 py-2 rounded-lg text-xs font-semibold"
-                style={{ background: COLORS.sageDim, color: COLORS.sage, fontFamily: "Inter" }}
-              >
-                Auto-count to current cycle
-              </button>
-              <span className="text-xs self-center" style={{ color: COLORS.ivoryDim, fontFamily: "Inter" }}>or pick their exact last-paid date below</span>
-            </div>
-            <div className="flex gap-2 mt-2">
-              <input type="date" value={lastPaidOn} onChange={(e) => setLastPaidOn(e.target.value)} className="rounded-lg px-3 py-2 text-sm outline-none" style={{ ...inputStyle, fontFamily: "JetBrains Mono", colorScheme: "dark" }} />
-              <button
-                type="button"
-                onClick={() => {
-                  if (!lastPaidOn) return;
-                  const { months } = cycleInfo();
-                  setFirmDueDate(addMonths(lastPaidOn, months));
-                }}
+                onClick={() => setFirmDueDate(deriveCurrentDueDate(student, batch))}
                 className="px-3 py-2 rounded-lg text-xs font-semibold"
                 style={{ background: COLORS.hairlineSoft, color: COLORS.ivory, fontFamily: "Inter" }}
               >
-                Calculate from that date
+                Reset to current cycle
               </button>
             </div>
           </div>
@@ -1614,7 +1635,7 @@ function EditRow({ student, batch, batches, settings, setSettings, onSave, onClo
             className="px-4 py-2 rounded-lg text-sm font-semibold flex items-center gap-1.5"
             style={{ background: COLORS.sageDim, color: COLORS.sage, fontFamily: "Inter" }}
           >
-            <Check size={14} /> Approve payment
+            <Check size={14} /> Mark Paid
           </button>
           {student.paymentProof ? (
             <a href={student.paymentProof} target="_blank" rel="noopener noreferrer" className="px-3 py-2 rounded-lg text-xs" style={{ background: COLORS.hairlineSoft, color: COLORS.ivoryDim, fontFamily: "Inter" }}>
@@ -1747,7 +1768,12 @@ function StudentLedger({ students, updateStudent, removeStudent, addStudent, bat
   const batchLookup = useMemo(() => Object.fromEntries(batches.map((b) => [b.id, b])), [batches]);
 
   const filtered = useMemo(() => {
-    return students.map((s) => ({ ...s, status: computeStatus(s), inactive: isInactiveStudent(s, batchLookup) })).filter((s) => {
+    return students
+      .map((s) => {
+        const batch = batchLookup[s.batchId];
+        return { ...s, status: computeStatus(s, batch), dueDate: deriveCurrentDueDate(s, batch), inactive: isInactiveStudent(s, batchLookup) };
+      })
+      .filter((s) => {
       if (viewFilter === "active" && s.inactive) return false;
       if (viewFilter === "left" && !s.inactive) return false;
       if (batchFilter !== "all" && s.batchId !== batchFilter) return false;
@@ -1762,20 +1788,23 @@ function StudentLedger({ students, updateStudent, removeStudent, addStudent, bat
 
   const counts = useMemo(() => {
     const c = { Paid: 0, Partial: 0, Pending: 0, Overdue: 0 };
-    students.filter((s) => !isInactiveStudent(s, batchLookup)).forEach((s) => (c[computeStatus(s)] += 1));
+    students.filter((s) => !isInactiveStudent(s, batchLookup)).forEach((s) => (c[computeStatus(s, batchLookup[s.batchId])] += 1));
     return c;
   }, [students, batchLookup]);
 
   const leftCount = useMemo(() => students.filter((s) => isInactiveStudent(s, batchLookup)).length, [students, batchLookup]);
 
-  const missingDueCount = useMemo(() => students.filter((s) => !s.nextDueDate).length, [students]);
+  // Due dates are now always counted automatically from each student's own
+  // admission date, so this only ever matters for very old records that
+  // have neither an admission date nor any saved due date at all.
+  const missingDueCount = useMemo(() => students.filter((s) => !s.startDate && !s.nextDueDate && !s.firmDueDate).length, [students]);
   const [fixingDue, setFixingDue] = useState(false);
 
   const fixMissingDueDates = async () => {
     setFixingDue(true);
     try {
       for (const s of students) {
-        if (!s.nextDueDate) {
+        if (!s.startDate && !s.nextDueDate && !s.firmDueDate) {
           const d = computeNextDue(s.startDate, 1);
           await updateStudent(s.id, { nextDueDate: d, firmDueDate: s.firmDueDate || d });
         }
@@ -1880,10 +1909,29 @@ function StudentLedger({ students, updateStudent, removeStudent, addStudent, bat
                       <td className="px-4 py-3" style={{ color: COLORS.ivory, fontFamily: "JetBrains Mono" }}>{money(s.totalFeeDue)}</td>
                       <td className="px-4 py-3" style={{ color: COLORS.ivory, fontFamily: "JetBrains Mono" }}>{money(s.amountPaid)}</td>
                       <td className="px-4 py-3"><StatusChip status={s.status} /></td>
-                      <td className="px-4 py-3" style={{ color: s.status === "Overdue" ? COLORS.pink : COLORS.ivoryDim, fontFamily: "JetBrains Mono" }}>{fmtDate(s.nextDueDate)}</td>
+                      <td className="px-4 py-3" style={{ color: s.status === "Overdue" ? COLORS.pink : COLORS.ivoryDim, fontFamily: "JetBrains Mono" }}>{fmtDate(s.dueDate)}</td>
                       <td className="px-4 py-3">
                         <div className="flex items-center gap-2">
-                          <RemindButton name={s.name} phone={s.phone} amountDue={Number(s.totalFeeDue) - Number(s.amountPaid)} dueDate={s.nextDueDate} context={b?.name || "class"} />
+                          {s.status !== "Paid" && (
+                            <button
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                // Marking a trial student paid converts them into a
+                                // regular admission (so future due dates use the real
+                                // monthly/package cycle instead of the trial follow-up window).
+                                const converted = { ...s, trial: "new" };
+                                const fee = getCycleFee(converted, b);
+                                const dueDate = deriveCurrentDueDate(converted, b);
+                                updateStudent(s.id, { trial: "new", amountPaid: fee, totalFeeDue: fee, nextDueDate: dueDate, firmDueDate: dueDate });
+                              }}
+                              title="Mark this cycle as paid — moves their due date to the next cycle automatically"
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold"
+                              style={{ background: COLORS.sageDim, color: COLORS.sage, fontFamily: "Inter" }}
+                            >
+                              <Check size={11} /> Mark Paid
+                            </button>
+                          )}
+                          <RemindButton name={s.name} phone={s.phone} amountDue={Number(s.totalFeeDue) - Number(s.amountPaid)} dueDate={s.dueDate} context={b?.name || "class"} />
                           <button
                             onClick={(e) => {
                               e.stopPropagation();
@@ -2182,7 +2230,7 @@ function BackupPanel({ students, batches, workshops, participants, settings, rep
     const headers = ["Name", "Age", "Phone", "Emergency Contact", "Batch", "Plan", "Start Date", "Total Fee Due", "Amount Paid", "Payment Status", "Next Due Date"];
     const rows = students.map((s) => {
       const b = batches.find((x) => x.id === s.batchId);
-      return [s.name, s.age, s.phone, s.emergency, b ? `${b.time} ${b.name}` : "—", s.plan, fmtDate(s.startDate), s.totalFeeDue, s.amountPaid, computeStatus(s), fmtDate(s.nextDueDate)];
+      return [s.name, s.age, s.phone, s.emergency, b ? `${b.time} ${b.name}` : "—", s.plan, fmtDate(s.startDate), s.totalFeeDue, s.amountPaid, computeStatus(s, b), fmtDate(deriveCurrentDueDate(s, b))];
     });
     downloadBlob(`dance-palace-students-${todayStr()}.csv`, rowsToCSV(headers, rows), "text/csv");
   };
